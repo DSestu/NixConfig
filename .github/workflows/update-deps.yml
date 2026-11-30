@@ -1,5 +1,6 @@
 # One PR per upgradeable dependency: flake.lock inputs, pins.nix entries
-# (→ nixos-unstable head) and agent-sources.nix repos (→ default-branch HEAD).
+# (→ nixos-unstable head), releases.nix entries (→ latest stable GitHub
+# release) and agent-sources.nix repos (→ default-branch HEAD).
 name: update-deps
 on:
   workflow_dispatch:
@@ -46,6 +47,7 @@ jobs:
           add-paths: |
             flake.lock
             pins.nix
+            releases.nix
             modules/home/dev/agent-sources.nix
           commit-message: ${{ steps.bump.outputs.title }}
           title: ${{ steps.bump.outputs.title }}

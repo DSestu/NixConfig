@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # JSON matrix for update-deps.yml: one {script, name} per pins.nix entry,
-# auto-updating agent-sources.nix entry, and top-level flake input.
+# releases.nix entry, auto-updating agent-sources.nix entry, and top-level
+# flake input.
 #
 # Usage: ./scripts/list-update-targets.sh
 set -euo pipefail
@@ -12,6 +13,7 @@ nix eval --impure --json --expr '
     each = script: map (name: { inherit script name; });
   in
     each "pin-update.sh" (builtins.attrNames (import ./pins.nix { lib = {}; }))
+    ++ each "release-update.sh" (builtins.attrNames (import ./releases.nix))
     ++ each "agent-source-update.sh" (builtins.filter (n: sources.${n}.autoUpdate or true) (builtins.attrNames sources))
     ++ each "flake-input-update.sh" (builtins.attrNames (builtins.fromJSON (builtins.readFile ./flake.lock)).nodes.root.inputs)
 '
