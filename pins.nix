@@ -43,6 +43,16 @@
     hash = "sha256:0yih1ll0kihp675622q3l201j527y8841lsw4n4axc1n9152jm4f";
   };
 
+  # ghidra: held at 12.1.4. rea-agents 6.4.0 (REA MCP, agent-sources.nix)
+  # only accepts Ghidra 12.1.x; on 12.2 every analysis call fails with
+  # provider_unavailable. Close update-deps' ghidra PRs until rea-agents
+  # supports 12.2 (SUPPORTED_GHIDRA_VERSION in its GhidraInstallationPolicy.js).
+  ghidra = {
+    # 12.1.4
+    rev = "3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
+    hash = "sha256:177diqkiwphjyqpk2n6nisayx840x28ksvq99kkyi2xsn37fp4md";
+  };
+
   # t3code: not held back — pinned so update-deps opens a dedicated
   # "📌 pins: t3code X → Y" PR per release instead of burying the bump in
   # the nixpkgs flake PR. Restart t3code-serve after switching; the switch
