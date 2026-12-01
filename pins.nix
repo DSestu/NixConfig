@@ -48,9 +48,9 @@
   # provider_unavailable. Close update-deps' ghidra PRs until rea-agents
   # supports 12.2 (SUPPORTED_GHIDRA_VERSION in its GhidraInstallationPolicy.js).
   ghidra = {
-    # 12.1.4
-    rev = "3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
-    hash = "sha256:177diqkiwphjyqpk2n6nisayx840x28ksvq99kkyi2xsn37fp4md";
+    # 12.2
+    rev = "e713fda5ec9fad59317d86214b1ee646a11896ea";
+    hash = "sha256:0j0ygwfvws3ldzwich8r7qajcdhwl9f95vpv6ywcsb97sjjdkarq";
   };
 
   # t3code: not held back — pinned so update-deps opens a dedicated
