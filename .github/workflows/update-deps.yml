@@ -1,6 +1,7 @@
 # One PR per upgradeable dependency: flake.lock inputs, pins.nix entries
 # (→ nixos-unstable head), releases.nix entries (→ latest stable GitHub
-# release) and agent-sources.nix repos (→ default-branch HEAD).
+# release), agent-sources.nix and repos.nix repos (→ default-branch HEAD),
+# npm.nix packages and dmux (→ npm `latest`). Actions: .github/dependabot.yml.
 name: update-deps
 on:
   workflow_dispatch:
@@ -49,6 +50,9 @@ jobs:
             pins.nix
             releases.nix
             modules/home/dev/agent-sources.nix
+            npm.nix
+            repos.nix
+            modules/home/dev/dmux
           commit-message: ${{ steps.bump.outputs.title }}
           title: ${{ steps.bump.outputs.title }}
           body: ${{ steps.bump.outputs.body }}

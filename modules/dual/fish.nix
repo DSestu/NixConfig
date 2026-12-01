@@ -30,10 +30,7 @@
   # API (third-party glow.yazi broke on yazi 26). piper.yazi pipes an
   # arbitrary shell command into the previewer; glow does the rendering.
   yaziPluginsRepo = pkgs.fetchFromGitHub {
-    owner = "yazi-rs";
-    repo = "plugins";
-    rev = "0be29a913ad61c6d119abfaaf253e96e6af5db67";
-    hash = "sha256-IDmmXzQKFx3QZ9u5lMwcTOeWeMPWzIBeKBXkGAgJMaI=";
+    inherit ((import ../../repos.nix).yazi-plugins) owner repo rev hash;
   };
 
   # Single source of truth for which fish plugins we install. Both branches

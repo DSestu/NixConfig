@@ -37,7 +37,7 @@
     command = "${pkgs.nodejs}/bin/npx";
     args = [
       "-y"
-      "@bytebase/dbhub@latest"
+      (with (import ../../../npm.nix).dbhub; "${package}@${version}")
       "--transport"
       "stdio"
       "--config"
