@@ -42,7 +42,7 @@ jobs:
         run: ./scripts/${{ matrix.target.script }} ${{ matrix.target.name }}
       - if: steps.bump.outputs.title != ''
         id: pr
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@v8
         with:
           branch: ${{ steps.bump.outputs.branch }}
           add-paths: |
