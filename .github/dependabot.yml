@@ -1,0 +1,7 @@
+# Bumps the actions used by .github/workflows (update-deps covers the rest).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

@@ -14,7 +14,7 @@
 # npm's published tarball carries no lockfile, so package-lock.json here is
 # generated once from dmux's runtime `dependencies` only:
 #   npm install --package-lock-only
-# Regenerate it (and both hashes) on every version bump.
+# scripts/dmux-update.sh regenerates it (and both hashes) on every bump.
 buildNpmPackage (finalAttrs: {
   pname = "dmux";
   version = "5.10.0";

@@ -165,10 +165,11 @@
     };
     # REA ships an npm package, not a plugin: the skill is pinned here and the
     # MCP server (below, `mcpServers.rea`) runs the npm release cut from the
-    # same tag, so instructions and tools stay in step. Bump both together.
-    # autoUpdate = false keeps update-deps from moving this to upstream HEAD,
-    # which runs ahead of the npm release (and once broke the build by moving
-    # the skill dir). `skills` drops the dev-only skills that share the dir.
+    # same tag, so instructions and tools stay in step. npm-update.sh bumps both
+    # together (version in npm.nix). autoUpdate = false keeps
+    # agent-source-update.sh from moving this to upstream HEAD, which runs
+    # ahead of the npm release (and once broke the build by moving the skill
+    # dir). `skills` drops the dev-only skills that share the dir.
     rea = {
       owner = "morluto";
       repo = "rea";
@@ -189,7 +190,7 @@
     rea = {
       type = "stdio";
       command = "${pkgs.nodejs}/bin/npx";
-      args = ["-y" "rea-agents@6.4.0" "mcp"];
+      args = ["-y" (with (import ../../../npm.nix).rea-agents; "${package}@${version}") "mcp"];
       env = {
         GHIDRA_INSTALL_DIR = "${pkgs.ghidra}/lib/ghidra";
         JAVA_HOME = "${pkgs.openjdk21}/lib/openjdk";
