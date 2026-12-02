@@ -117,6 +117,7 @@
 in {
   home.packages = [
     pkgs.claude-code
+    pkgs.python3 # claude-mem worker's "My Work" refresh needs python3 >= 3.9 on PATH
     (pkgs.callPackage ./skill-browser {}) # `skills`: TUI over every skill, grouped by source
   ];
 
