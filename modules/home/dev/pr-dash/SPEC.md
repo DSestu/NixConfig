@@ -35,7 +35,7 @@ User stories:
   - A one-line merge bar, then a footer of key hints.
   - The focused panel is highlighted; `tab` cycles panels.
 - **Look: Charm Glow** (`.impeccable/mocks/decision/theme/charm-glow.html`).
-  - Colours: violet-black ground `#16121f`, text `#e8e3f5`, dim `#6e6585`,
+  - Colours: violet-black ground `#16121f`, text `#e8e3f5`, dim `#9189a6`,
     pink `#ff5fd2`, violet `#9d7cff`, mint `#5fe3b0` for pass, coral `#ff6b81`
     for fail, amber `#ffcf5c` for running and marked.
   - Title is a pink→violet gradient pill.

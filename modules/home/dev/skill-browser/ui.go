@@ -266,7 +266,11 @@ func (m Model) View() tea.View {
 	v := tea.NewView("")
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	v.BackgroundColor = cBg
+	// bubbletea already drops cell colours under NO_COLOR (colorprofile);
+	// the terminal background it would still repaint, so skip that too.
+	if os.Getenv("NO_COLOR") == "" {
+		v.BackgroundColor = cBg
+	}
 	v.WindowTitle = "skills"
 	if m.w == 0 {
 		return v
