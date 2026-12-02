@@ -280,8 +280,53 @@
   localSkillsDir = ./claude-files/skills;
 
   joinTree = name: paths: pkgs.symlinkJoin {inherit name paths;};
+
+  # Where each skill comes from, for the `skills` browser (dev/skill-browser),
+  # which reads it from ~/.claude/skill-groups.json. The flat skill trees lose
+  # this; descriptions are read at runtime from plugin.json / README.md.
+  skillGroups =
+    lib.concatMap (e: let
+      root = pluginRootOf e;
+      mp = marketplaces.${e.mpName};
+      dir =
+        if e.skillsSubpath != null
+        then "${root}/${e.skillsSubpath}"
+        else if e.skillRootName != null
+        then root
+        else null;
+    in
+      lib.optional (dir != null) {
+        name = e.pluginName;
+        kind = "plugin";
+        url = "https://github.com/${mp.owner}/${mp.repo}";
+        inherit root;
+        skillsDir = dir;
+      })
+    pluginEntries
+    ++ lib.mapAttrsToList (name: r: let
+      root = "${skillRepoSrcs.${name}}";
+    in {
+      inherit name root;
+      kind = "repo";
+      url = "https://github.com/${r.owner}/${r.repo}";
+      skillsDir =
+        if r.skillsSubpath == ""
+        then root
+        else "${root}/${r.skillsSubpath}";
+      only = r.skills or null;
+    })
+    skillRepos
+    ++ [
+      {
+        name = "sestu";
+        kind = "local";
+        description = "Skills written in NixConfig (modules/home/dev/claude-files/skills).";
+        root = "${localSkillsDir}";
+        skillsDir = "${localSkillsDir}";
+      }
+    ];
 in {
-  inherit marketplaces skillRepos marketplaceSrcs skillRepoSrcs pluginEntries pluginRoots mcpServers;
+  inherit marketplaces skillRepos marketplaceSrcs skillRepoSrcs pluginEntries pluginRoots mcpServers skillGroups;
 
   # Claude Code loads plugin skills through the plugin loader (namespaced as
   # `plugin:skill`), so only the plain skill repos and local skills go in
