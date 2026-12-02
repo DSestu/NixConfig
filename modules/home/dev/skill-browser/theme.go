@@ -17,7 +17,7 @@ var (
 	cBg     = lipgloss.Color("#16121f")
 	cText   = lipgloss.Color("#e8e3f5")
 	cSub    = lipgloss.Color("#a49dbb")
-	cDim    = lipgloss.Color("#6e6585")
+	cDim    = lipgloss.Color("#9189a6")
 	cBorder = lipgloss.Color("#3a3350")
 	cPink   = lipgloss.Color("#ff5fd2")
 	cViolet = lipgloss.Color("#9d7cff")
@@ -61,8 +61,8 @@ func glamourStyle() ansi.StyleConfig {
 	s.Heading.Color = str("#ff5fd2")
 	s.H1.Color, s.H1.BackgroundColor = str("#16121f"), str("#9d7cff")
 	s.H2.Prefix, s.H3.Prefix, s.H4.Prefix, s.H5.Prefix, s.H6.Prefix = "", "", "", "", ""
-	s.H3.Color, s.H4.Color, s.H5.Color, s.H6.Color = str("#9d7cff"), str("#a49dbb"), str("#a49dbb"), str("#6e6585")
-	s.Link.Color = str("#6e6585")
+	s.H3.Color, s.H4.Color, s.H5.Color, s.H6.Color = str("#9d7cff"), str("#a49dbb"), str("#a49dbb"), str("#9189a6")
+	s.Link.Color = str("#9189a6")
 	s.LinkText.Color = str("#9d7cff")
 	s.Code.Color, s.Code.BackgroundColor = str("#ff5fd2"), str("#2a2140")
 	s.CodeBlock.Margin = &zero

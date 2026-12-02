@@ -15,16 +15,16 @@ var (
 	cBg        = lipgloss.Color("#16121f") // violet-black ground
 	cText      = lipgloss.Color("#e8e3f5")
 	cSub       = lipgloss.Color("#a49dbb")
-	cDim       = lipgloss.Color("#6e6585")
+	cDim       = lipgloss.Color("#9189a6")
 	cBorder    = lipgloss.Color("#3a3350")
 	cPink      = lipgloss.Color("#ff5fd2")
-	cPinkDim   = lipgloss.Color("#b9489c")
+	cPinkDim   = lipgloss.Color("#c86fb1")
 	cViolet    = lipgloss.Color("#9d7cff")
-	cVioletDim = lipgloss.Color("#745cbc")
+	cVioletDim = lipgloss.Color("#9482cc")
 	cMint      = lipgloss.Color("#5fe3b0") // pass
 	cMintDim   = lipgloss.Color("#49a484")
 	cCoral     = lipgloss.Color("#ff6b81") // fail
-	cCoralDim  = lipgloss.Color("#b95064")
+	cCoralDim  = lipgloss.Color("#c87484")
 	cAmber     = lipgloss.Color("#ffcf5c") // running, marked
 	cAmberDim  = lipgloss.Color("#b9964a")
 	cSel       = lipgloss.Color("#2a2140") // cursor row
@@ -80,7 +80,7 @@ func glamourStyle(dim bool) ansi.StyleConfig {
 	s.Heading.Color = str("#ff5fd2")
 	s.H1.Color, s.H1.BackgroundColor = str("#16121f"), str("#9d7cff")
 	s.H2.Prefix, s.H3.Prefix, s.H4.Prefix, s.H5.Prefix, s.H6.Prefix = "", "", "", "", ""
-	s.H3.Color, s.H4.Color, s.H5.Color, s.H6.Color = str("#9d7cff"), str("#a49dbb"), str("#a49dbb"), str("#6e6585")
+	s.H3.Color, s.H4.Color, s.H5.Color, s.H6.Color = str("#9d7cff"), str("#a49dbb"), str("#a49dbb"), str("#9189a6")
 	s.Link = ansi.StylePrimitive{Format: "{{/* URL hidden; the text is an OSC 8 hyperlink */}}"}
 	s.LinkText = ansi.StylePrimitive{Color: str("#9d7cff"), Underline: yes()}
 	s.Code.Color, s.Code.BackgroundColor = str("#ff5fd2"), str("#2a2140")
@@ -89,8 +89,8 @@ func glamourStyle(dim bool) ansi.StyleConfig {
 	s.CodeBlock.Chroma = &ansi.Chroma{
 		Text:            prim("#e8e3f5"),
 		Error:           prim("#ff6b81"),
-		Comment:         ansi.StylePrimitive{Color: str("#6e6585"), Italic: yes()},
-		CommentPreproc:  prim("#6e6585"),
+		Comment:         ansi.StylePrimitive{Color: str("#9189a6"), Italic: yes()},
+		CommentPreproc:  prim("#9189a6"),
 		Keyword:         prim("#ff5fd2"),
 		KeywordReserved: prim("#ff5fd2"),
 		KeywordType:     prim("#9d7cff"),
