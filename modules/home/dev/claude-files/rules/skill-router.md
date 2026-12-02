@@ -40,8 +40,17 @@ Use the installed skills without waiting to be told. Spec: NixConfig
   - Network revenue / territory review: `anthropic-skills:network-rev-data` → `anthropic-skills:network-territory-analysis` → `anthropic-skills:sencrop-presentation`
   - A game idea: `gamedev:game-jam` → `gamedev:prototype-fast` → `gamedev:game-feel` → `gamedev:itch-publish`
 
+## Autopilot
+- On when the user's message contains `autopilot` (that request only) or after `autopilot on` (rest of the session, until `autopilot off`)
+- Run the whole pipeline without waiting: interview, spec, plan, implement, test. Where you would ask, write your assumption down in one line and continue
+- Finish with the full commit flow from the core rules (branch, commit, push, PR, merge) without asking; autopilot is the user's standing consent to commit
+- Still stop and ask for: destructive actions (deleting files or branches, force push, hard reset), actions that reach other people (sending messages, publishing, deploying), and a question whose wrong guess would redo most of the work
+- Failing tests or checks: fix them; if you can't, stop before merging and report
+- End with: what shipped (PR link), every assumption you made, what you could not verify
+
 ## Superseded
 - Never invoke `agent-skills:using-agent-skills` or `skill-catalog`; this rule replaces them
 
 ## Never
-- Never auto-run a step that commits, merges, deploys, sends a message, or publishes, whatever the pipeline stage; the core rules' git and confirmation rules still apply
+- Outside autopilot, never auto-run a step that commits or merges; the core rules' git and confirmation rules still apply
+- Never auto-run a step that deploys, sends a message, or publishes, even in autopilot

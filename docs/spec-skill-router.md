@@ -88,6 +88,10 @@ Apply:          home-manager switch --flake .#<profile>                       (v
   of declined suggestions. Never auto-invoke a suggestion.
 - **Chains:** propose as a numbered list of skills with what each contributes;
   run after approval, announcing each step.
+- **Autopilot (added 2026-12-02):** `autopilot` in a request (or `autopilot on`
+  for the session) runs the whole pipeline without approval stops and ends with
+  the full commit flow. Still stops for destructive actions, actions that reach
+  other people, and costly-to-guess questions.
 - **Superseded skills:** never invoke `agent-skills:using-agent-skills` or
   `skill-catalog`; the router replaces them.
 - **Never** auto-run a step that commits, merges, deploys, sends a message or
