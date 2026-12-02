@@ -115,13 +115,17 @@
 
   toJSON = builtins.toJSON;
 in {
-  home.packages = [pkgs.claude-code];
+  home.packages = [
+    pkgs.claude-code
+    (pkgs.callPackage ./skill-browser {}) # `skills`: TUI over every skill, grouped by source
+  ];
 
   # Read-only symlinks into the nix store — pinned source of truth.
   # Includes user-level CLAUDE.md + rules/ checked into this repo.
   home.file = marketplaceLinks // pluginCacheLinks // {
     ".claude/CLAUDE.md".source = ./claude-files/CLAUDE.md;
     ".claude/rules".source = ./claude-files/rules;
+    ".claude/skill-groups.json".text = toJSON sources.skillGroups;
     # `recursive` links each skill individually so hand-written skills can
     # live in ~/.claude/skills alongside the pinned ones.
     ".claude/skills" = {
