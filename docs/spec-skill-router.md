@@ -82,8 +82,10 @@ Apply:          home-manager switch --flake .#<profile>                       (v
   (e.g. plan approved → `do`). When unsure, propose.
 - **Skip stages that don't apply.** Small or unambiguous tasks skip the
   pipeline; say which stage is skipped and why, in one line.
-- **Discovery:** at most one unprompted suggestion per turn, phrased as a
-  question, naming the skill and the reason. Never auto-invoke a suggestion.
+- **Discovery (proactive, revised 2026-12-02):** whenever the user brings up a
+  subject, suggest up to 3 matching skills, each with the concrete thing it
+  would do on that subject, as questions at the end of the reply. No repeats
+  of declined suggestions. Never auto-invoke a suggestion.
 - **Chains:** propose as a numbered list of skills with what each contributes;
   run after approval, announcing each step.
 - **Superseded skills:** never invoke `agent-skills:using-agent-skills` or

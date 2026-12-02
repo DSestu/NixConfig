@@ -135,6 +135,25 @@
         };
       };
     };
+    # Key = the name in its marketplace.json. The repo also offers per-engine
+    # plugins; `gamedev` is the superset (router + all skills), so only it.
+    awesome-gamedev-agent-skills = {
+      owner = "gamedev-skills";
+      repo = "awesome-gamedev-agent-skills";
+      rev = "93d39af1870675611f2542b4aa417cd42b2314a0";
+      hash = "sha256-M2AZPh7Q+c7L0J5JDaXXvD/ABLFBvvcgDZhb66AHPNY=";
+      plugins = {
+        gamedev = {
+          version = "2.0.0";
+          pluginSubpath = "";
+          # Skills sit at skills/<category>/<name>, listed one by one in
+          # marketplace.json, so they are flattened from the manifest.
+          skillsFromManifest = true;
+          # agent-skills already owns this name in Cursor's flat tree.
+          cursorSkip = ["performance-optimization"];
+        };
+      };
+    };
   };
 
   # ─── Plain skill repos (no marketplace.json / plugin.json) ───────────────
@@ -217,6 +236,8 @@
       skillsSubpath = p.skillsSubpath or null;
       commandsSubpath = p.commandsSubpath or null;
       skillRootName = p.skillRootName or null;
+      skillsFromManifest = p.skillsFromManifest or false;
+      cursorSkip = p.cursorSkip or [];
       src = marketplaceSrcs.${mpName};
       id = "${pluginName}@${mpName}";
     }) (mp.plugins or {}))
@@ -240,6 +261,24 @@
     lib.concatMap (e:
       lib.optional (e.${attr} != null) "${pluginRootOf e}/${e.${attr}}")
     pluginEntries;
+
+  # The skills a plugin's marketplace.json lists one by one (nested dirs),
+  # flattened to <name>/ dirs of file symlinks (cp -rs, see skillRepoDirs),
+  # minus `skip`. Read from the manifest so a pin bump needs no edit here.
+  manifestSkills = e: skip:
+    pkgs.runCommand "${e.pluginName}-skills" {nativeBuildInputs = [pkgs.jq];} ''
+      mkdir $out
+      jq -r --arg p ${e.pluginName} '.plugins[] | select(.name == $p) | .skills[]' \
+        ${e.src}/.claude-plugin/marketplace.json |
+      while read -r s; do
+        n=$(basename "$s")
+        case " ${toString skip} " in *" $n "*) continue ;; esac
+        cp -rs ${pluginRootOf e}/"$s" $out/"$n"
+      done
+      [ -n "$(ls $out)" ] || { echo "no skills for ${e.pluginName} in marketplace.json" >&2; exit 1; }
+    '';
+
+  manifestPlugins = lib.filter (e: e.skillsFromManifest) pluginEntries;
 
   # A plugin whose SKILL.md *is* its own root is not a directory of skills, so
   # it cannot be symlinkJoin'd into the flat tree directly (that would splat
@@ -291,6 +330,8 @@
       dir =
         if e.skillsSubpath != null
         then "${root}/${e.skillsSubpath}"
+        else if e.skillsFromManifest
+        then "${manifestSkills e []}"
         else if e.skillRootName != null
         then root
         else null;
@@ -337,7 +378,11 @@ in {
   # one tree so ~/.cursor/skills ends up with the same skill set.
   cursorSkillsTree =
     joinTree "cursor-skills"
-    (skillRepoDirs ++ [localSkillsDir] ++ pluginDirs "skillsSubpath" ++ pluginRootSkillDirs);
+    (skillRepoDirs
+      ++ [localSkillsDir]
+      ++ pluginDirs "skillsSubpath"
+      ++ pluginRootSkillDirs
+      ++ map (e: manifestSkills e e.cursorSkip) manifestPlugins);
 
   # Plugin slash-commands, for ~/.cursor/commands.
   cursorCommandsTree = joinTree "cursor-commands" (pluginDirs "commandsSubpath");
