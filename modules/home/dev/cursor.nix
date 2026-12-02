@@ -94,6 +94,9 @@ in {
     ".cursor/rules/core-rules.mdc" =
       mkRule "Core working rules: investigation, scope, verification, git"
       ./claude-files/rules/core-rules.md;
+    ".cursor/rules/skill-router.mdc" =
+      mkRule "Skill router - pipeline, skill discovery, announce each skill"
+      ./claude-files/rules/skill-router.md;
     ".cursor/rules/i-have-adhd.mdc".source = adhdRule;
 
     # ponytail's Claude Code plugin arms itself through a hook
