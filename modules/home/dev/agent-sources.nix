@@ -154,6 +154,32 @@
         };
       };
     };
+    hallmark = {
+      owner = "Nutlope";
+      repo = "hallmark";
+      rev = "04977e15f3dfd6ee4b74c887dac3eb52665d6c92";
+      hash = "sha256-xfHv/bcZcYoqEeX2hCZOADCEJ2m3tRDflKJmyiR5LNk=";
+      plugins = {
+        hallmark = {
+          version = "2.0.0";
+          pluginSubpath = "skills";
+          skillsFromManifest = true;
+        };
+      };
+    };
+    ui-ux-pro-max-skill = {
+      owner = "nextlevelbuilder";
+      repo = "ui-ux-pro-max-skill";
+      rev = "ec5971151a78040215a1611fc019b62cdef9e2da";
+      hash = "sha256-wA6De2PAKzQmTZJjhzB+RS7diZEpikmxyv7cklIffdM=";
+      plugins = {
+        ui-ux-pro-max = {
+          version = "2.15.0";
+          pluginSubpath = "";
+          skillsSubpath = ".claude/skills";
+        };
+      };
+    };
   };
 
   # ─── Plain skill repos (no marketplace.json / plugin.json) ───────────────
@@ -197,6 +223,20 @@
       skillsSubpath = ".agents/skills";
       skills = ["reverse-engineer-anything"];
       autoUpdate = false;
+    };
+    firecrawl = {
+      owner = "firecrawl";
+      repo = "firecrawl";
+      rev = "6e271214211ef7a9f248f64326ee169475955d79";
+      hash = "sha256-gWHPasmnlt/H+L7gjr2g/WdhRR19/6Q1HakUtfDwjGs=";
+      skillsSubpath = "skills";
+    };
+    claude-trading-skills = {
+      owner = "tradermonty";
+      repo = "claude-trading-skills";
+      rev = "9d83e780186940c9e2fff093c8eb5aa9a76ad2c2";
+      hash = "sha256-yhGKN7527EMu1Ke5FeiQkpAovNaPIvlHLJ1AJPpEIEA=";
+      skillsSubpath = "skills";
     };
   };
 
