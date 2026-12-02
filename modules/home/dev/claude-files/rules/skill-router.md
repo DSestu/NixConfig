@@ -47,6 +47,9 @@ Use the installed skills without waiting to be told. Spec: NixConfig
 - Still stop and ask for: destructive actions (deleting files or branches, force push, hard reset), actions that reach other people (sending messages, publishing, deploying), and a question whose wrong guess would redo most of the work
 - Failing tests or checks: fix them; if you can't, stop before merging and report
 - End with: what shipped (PR link), every assumption you made, what you could not verify
+- Suggest autopilot when it is off and would save stops: the user answered your last two approval stops with a bare "yes", "approve", "ok" or similar; or the task is clear and low-risk with several stops still ahead (spec, plan, commit)
+- Phrase it as one line at the end of the reply: `Want autopilot? Reply "autopilot" and I'll finish <the rest> and merge without stopping.`
+- Don't suggest it when the remaining work is destructive, reaches other people, or is in a professional repo; at most once per task, and not again after a no
 
 ## Superseded
 - Never invoke `agent-skills:using-agent-skills` or `skill-catalog`; this rule replaces them
