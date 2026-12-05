@@ -123,11 +123,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796151677,
-        "narHash": "sha256-1bN7I4OFhA+s9Ueom74h2zxQZNn+oJyqvG10kc9eO3o=",
+        "lastModified": 1796407268,
+        "narHash": "sha256-KtIrpwLZHBZAEb4ledtpK2p/pwIhHh7RYbkg4e4+sqs=",
         "owner": "ryoppippi",
         "repo": "nix-claude-code",
-        "rev": "f9c1a9e22665afe5b436b4e56bc8bbfb9ae24a51",
+        "rev": "e49d9b4d6b48217ee087c7bb665035c4bf3143c0",
         "type": "github"
       },
       "original": {
