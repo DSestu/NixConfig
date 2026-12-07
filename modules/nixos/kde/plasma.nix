@@ -38,6 +38,9 @@ in {
       kwin.ExposeAll = ["Ctrl+F10" "Launch (C)"];
       kwin.ExposeClass = "Ctrl+F7";
       kwin."Grid View" = ["Meta+Tab" "Meta+G"];
+      # Project board (modules/home/kde-switcher).
+      kwin."Project Board" = ["Meta+Space" "Meta+A"];
+      kwin."Project Board Window" = "Meta+Shift+Space";
       kwin."Kill Window" = "Meta+Ctrl+Esc";
       kwin.MoveMouseToCenter = "Meta+F6";
       kwin.MoveMouseToFocus = "Meta+F5";
@@ -108,7 +111,7 @@ in {
       plasmashell.clipboard_action = "Meta+Ctrl+X";
       plasmashell.cycle-panels = "Meta+Alt+P";
       plasmashell."manage activities" = "Meta+Q";
-      plasmashell."next activity" = "Meta+A";
+      plasmashell."next activity" = "none"; # Meta+A opens the project board
       plasmashell."previous activity" = "Meta+Shift+A";
       plasmashell."show dashboard" = "Ctrl+F12";
       plasmashell.show-on-mouse-pos = "Meta+V";

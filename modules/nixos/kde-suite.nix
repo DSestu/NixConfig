@@ -16,6 +16,7 @@
       ../home/kwin-carry
       ../home/kde-keys
       ../home/kde-activities
+      ../home/kde-switcher
     ];
   };
 }

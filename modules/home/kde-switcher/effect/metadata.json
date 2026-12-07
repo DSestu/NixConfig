@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "KWin/Effect",
+  "X-Plasma-API": "declarativescript",
+  "X-KDE-Ordering": 60,
+  "KPlugin": {
+    "Id": "project-board",
+    "Name": "Project board",
+    "Description": "Meta+Space / Meta+A: every project's desktops and windows; switch, create, rename, delete; drag a window onto several projects. Meta+Shift+Space: same, with the focused window selected.",
+    "Category": "Window Management",
+    "License": "GPL",
+    "EnabledByDefault": true
+  }
+}

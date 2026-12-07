@@ -1,0 +1,69 @@
+{
+  lib,
+  pkgs,
+  ...
+}: let
+  # Project board (KWin declarative effect): Meta+Space / Meta+A show every
+  # project's desktops and windows; Meta+Shift+Space opens it on the focused window.
+  # Same install as kwin-carry: KWin caches compiled QML per URL for its whole
+  # session, so each version gets its own content-hashed plugin id.
+  placeholder = ''readonly property string copyScript: ""'';
+  qmlSource = builtins.readFile ./effect/contents/ui/main.qml;
+  qml =
+    assert lib.assertMsg (lib.hasInfix placeholder qmlSource) "kde-switcher: copyScript placeholder missing in main.qml";
+    # New projects get the widgets and wallpaper copied, as `kde-projects new` does.
+      builtins.replaceStrings [placeholder] [''readonly property string copyScript: ${builtins.toJSON (builtins.readFile ../kde-activities/copy-desktop.js)}''] qmlSource;
+  hash = builtins.substring 0 12 (builtins.hashString "sha256" (qml + builtins.readFile ./effect/metadata.json));
+  id = "project-board-${hash}";
+  metadata = lib.recursiveUpdate (lib.importJSON ./effect/metadata.json) {KPlugin.Id = id;};
+  package = pkgs.linkFarm id {
+    "metadata.json" = pkgs.writeText "metadata.json" (builtins.toJSON metadata);
+    "contents/ui/main.qml" = pkgs.writeText "main.qml" qml;
+  };
+
+  busctl = "${pkgs.systemd}/bin/busctl --user";
+  # kglobalaccel action ids and Qt key codes (Meta = 0x10000000, Shift = 0x02000000).
+  setKeys = component: componentName: action: friendly: keys: ''${busctl} call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcut asai 4 ${component} "${action}" ${componentName} "${friendly}" ${toString (builtins.length keys)} ${lib.concatMapStringsSep " " toString keys}'';
+  metaA = 268435521;
+  metaG = 268435527;
+  metaTab = 285212673;
+  metaSpace = 268435488;
+  metaShiftSpace = 301989920;
+in {
+  xdg.dataFile."kwin/effects/${id}".source = package;
+
+  # Enable by key (kwinrc isn't Nix-owned on Kali), unload older versions from the
+  # running KWin, load this one. D-Bus calls are best effort (boot, TTY: no session).
+  home.activation.enableProjectBoard = lib.hm.dag.entryAfter ["linkGeneration"] ''
+    if [ -f "$HOME/.config/kwinrc" ]; then
+      for old in $(${pkgs.gnused}/bin/sed -n 's/^\(project-board-[0-9a-f]*\)Enabled=.*/\1/p' "$HOME/.config/kwinrc"); do
+        [ "$old" = "${id}" ] || run ${busctl} call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$old" >/dev/null 2>&1 || true
+      done
+      run ${pkgs.gnused}/bin/sed -i '/^project-board-[0-9a-f]*Enabled=/d' "$HOME/.config/kwinrc"
+    fi
+    run ${pkgs.kdePackages.kconfig}/bin/kwriteconfig6 --file kwinrc --group Plugins --key ${id}Enabled true
+    run ${busctl} call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s ${id} >/dev/null 2>&1 || true
+  '';
+
+  # Keys, once per version of this list (a marker, so rebinding them in System
+  # Settings sticks): free Meta+Space and Meta+Shift+Space from the panel widgets
+  # and Meta+A from "Walk through activities", keep Grid View on Meta+Tab and
+  # Meta+G, then give the board its keys. Needs a running session; retried on
+  # the next switch until it works.
+  home.activation.projectBoardKeys = lib.hm.dag.entryAfter ["enableProjectBoard"] ''
+    marker="''${XDG_STATE_HOME:-$HOME/.local/state}/kde-projects/board-keys-v2"
+    # evaluateScript succeeds even when the script throws: check what it printed.
+    freed=""
+    [ -e "$marker" ] || freed=$(${busctl} call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell \
+      evaluateScript s "$(cat ${./free-keys.js})" 2>/dev/null || true)
+    if [[ "$freed" == *clean* || "$freed" == *cleared* || "$freed" == *removed* ]]; then
+      # The board before Grid View: a key still held by another action is refused.
+      if run ${setKeys "plasmashell" "plasmashell" "next activity" "Walk through activities" []} \
+        && run ${setKeys "kwin" "KWin" "Project Board" "Project board: switch, create, organize projects" [metaSpace metaA]} \
+        && run ${setKeys "kwin" "KWin" "Grid View" "Toggle Grid View" [metaTab metaG]} \
+        && run ${setKeys "kwin" "KWin" "Project Board Window" "Project board with the focused window selected" [metaShiftSpace]}; then
+        run mkdir -p "$(dirname "$marker")"; run touch "$marker"
+      fi
+    fi
+  '';
+}

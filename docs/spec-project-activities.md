@@ -2,6 +2,10 @@
 
 Status: approved (2026-12-07; open questions resolved with the recommendations)
 
+Since the project board ([`spec-project-switcher.md`](spec-project-switcher.md)):
+Meta+Space, Meta+A and Meta+Shift+Space open the board; the panel widget
+only shows the project name, and the move instance is gone.
+
 ## Objective
 
 David always has several projects open at once, and they all fight for the
