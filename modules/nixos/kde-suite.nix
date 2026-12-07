@@ -1,6 +1,6 @@
 {plasma-manager, ...}: {
   # NixOS module for KDE desktop stack.
-  imports = [./kde/kde.nix];
+  imports = [./kde/kde.nix ../home/deskflow.nix];
 
   config = {
     # Plasma Manager module is required for both plasma and plasma applet config.
