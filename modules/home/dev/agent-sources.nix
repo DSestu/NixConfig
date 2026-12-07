@@ -112,8 +112,8 @@
     context-mode = {
       owner = "mksglu";
       repo = "context-mode";
-      rev = "09fb152ecd1ebb345799c40d6a90dc059fcfb0fa";
-      hash = "sha256-KOLx9FZmcqBUmUpiOsYVtdH4L6M4IcP76ibiLaBuAE0=";
+      rev = "ffb609fc32889481ef6ba1bc20d2f57339be9bc8";
+      hash = "sha256-qPFpAfqvu99OMqCqXiNjz2nvopdPFvKiVq+ub2ZrlsA=";
       plugins = {
         context-mode = {
           version = "1.0.169";
