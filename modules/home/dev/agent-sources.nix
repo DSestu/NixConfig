@@ -204,8 +204,8 @@
     logo-design-skill = {
       owner = "kaankiziltug";
       repo = "logo-design-skill";
-      rev = "e9eaddc07895575253d6663320354a708f53e955";
-      hash = "sha256-ueZ7m6uEO3CcfRu1IYTA9J5EQJYft28IQEpVuEh2fzE=";
+      rev = "9e92d677c1c4b971c13f492d62d81a3de7d27442";
+      hash = "sha256-vBi8K5fZq3Xwx2TmC8im4rh8W7ixhOlGKERIasdS1L8=";
       skillsSubpath = "skills";
     };
     # REA ships an npm package, not a plugin: the skill is pinned here and the
