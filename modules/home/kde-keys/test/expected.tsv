@@ -1,0 +1,6 @@
+1	Meta+Y	Carry window across desktops	kwin
+1	Meta+,	Krohnkite: Focus Previous	kwin
+1	Meta+\	Krohnkite: Next Layout	kwin
+1	Meta+Up · Meta+PgUp	Maximize Window	kwin
+1	Meta+R	KRunner	org.kde.krunner
+0	Alt+F4	Close Window	kwin
