@@ -1,0 +1,11 @@
+{
+  "KPlugin": {
+    "Id": "local.projects",
+    "Name": "Projects",
+    "Description": "Switch to, create, or move a window to a project (activity)",
+    "Icon": "activities",
+    "Category": "Windows and Tasks"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

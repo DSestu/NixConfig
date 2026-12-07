@@ -11,6 +11,9 @@ import org.kde.kirigami as Kirigami
 Item {
     id: root
 
+    // Window classes kept in every activity; default.nix fills this from its list.
+    readonly property var alwaysEverywhere: []
+
     property var carried: []
     property var visited: new Map() // carried window -> desktops visited while carried
     property var held: new Map()    // window -> its real desktops, while held still for a slide
@@ -53,6 +56,34 @@ Item {
 
     function onDesktop(w, desk) {
         return w.onAllDesktops || w.desktops.indexOf(desk) !== -1;
+    }
+
+    function inActivity(w, act) {
+        return w.activities.length === 0 || w.activities.indexOf(act) !== -1;
+    }
+
+    // An empty activity list means "all activities".
+    function keepEverywhere(w) {
+        if (w.normalWindow && alwaysEverywhere.indexOf(w.resourceClass.toLowerCase()) !== -1)
+            w.activities = [];
+    }
+
+    Component.onCompleted: {
+        const windows = Workspace.windows;
+        for (let i = 0; i < windows.length; i++) keepEverywhere(windows[i]);
+    }
+
+    ShortcutHandler {
+        name: "ToggleAllActivities"
+        text: "Window on all activities / this activity only"
+        sequence: "Meta+Shift+X"
+        onActivated: {
+            const w = Workspace.activeWindow;
+            if (!root.carriable(w)) return;
+            const everywhere = w.activities.length === 0;
+            w.activities = everywhere ? [Workspace.currentActivity] : [];
+            root.osd((everywhere ? "This activity only · " : "All activities · ") + w.caption);
+        }
     }
 
     DBusCall {
@@ -124,6 +155,9 @@ Item {
             }
             holdTimer.restart();
         }
+        function onWindowAdded(w) {
+            root.keepEverywhere(w);
+        }
         function onWindowRemoved(w) {
             root.held.delete(w);
             if (root.carried.indexOf(w) === -1) return;
@@ -157,6 +191,7 @@ Item {
             width: modelData.frameGeometry.width
             height: modelData.frameGeometry.height
             visible: !modelData.minimized && root.onDesktop(modelData, Workspace.currentDesktop)
+                     && root.inActivity(modelData, Workspace.currentActivity)
 
             Rectangle {
                 anchors.fill: parent

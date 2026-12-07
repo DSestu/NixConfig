@@ -15,6 +15,7 @@
       ./kde/konsole.nix
       ../home/kwin-carry
       ../home/kde-keys
+      ../home/kde-activities
     ];
   };
 }

@@ -2,7 +2,7 @@
   "KPlugin": {
     "Id": "carry-desktops",
     "Name": "Carry window across desktops",
-    "Description": "Meta+Y carries the focused window to every desktop you visit; Meta+Shift+Y drops it from the current one"
+    "Description": "Meta+Y carries the focused window to every desktop you visit; Meta+Shift+Y drops it from the current one; Meta+Shift+X toggles all activities"
   },
   "X-Plasma-API": "declarativescript",
   "KPackageStructure": "KWin/Script"

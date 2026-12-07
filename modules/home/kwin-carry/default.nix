@@ -6,17 +6,26 @@
   # KWin caches compiled QML by URL for its whole session, and on disk by mtime
   # (1970 for every store file), so an edited script would keep running the old
   # build. A content-hashed plugin id gives each version its own URL.
-  hash = builtins.substring 0 12 (builtins.hashString "sha256"
-    (builtins.readFile ./script/contents/ui/main.qml + builtins.readFile ./script/metadata.json));
+  # Window classes (lowercase resourceClass) shown in every activity.
+  alwaysEverywhere = ["slack"];
+
+  qmlSource = builtins.readFile ./script/contents/ui/main.qml;
+  placeholder = "alwaysEverywhere: []";
+  qml =
+    assert lib.assertMsg (lib.hasInfix placeholder qmlSource) "kwin-carry: alwaysEverywhere placeholder missing in main.qml";
+      builtins.replaceStrings [placeholder] ["alwaysEverywhere: ${builtins.toJSON alwaysEverywhere}"] qmlSource;
+  hash = builtins.substring 0 12 (builtins.hashString "sha256" (qml + builtins.readFile ./script/metadata.json));
   id = "carry-desktops-${hash}";
   metadata = lib.recursiveUpdate (lib.importJSON ./script/metadata.json) {KPlugin.Id = id;};
   package = pkgs.linkFarm id {
     "metadata.json" = pkgs.writeText "metadata.json" (builtins.toJSON metadata);
-    "contents/ui/main.qml" = ./script/contents/ui/main.qml;
+    "contents/ui/main.qml" = pkgs.writeText "main.qml" qml;
   };
 in {
   # KWin script: Meta+Y carries the focused window to every desktop you visit,
-  # Meta+Shift+Y removes it from the current one. KWin loads it from here.
+  # Meta+Shift+Y removes it from the current one, Meta+Shift+X toggles it between
+  # all activities and this one; alwaysEverywhere windows are in every activity.
+  # KWin loads it from here.
   xdg.dataFile."kwin/scripts/${id}".source = package;
 
   # Enable it by key, not via a managed kwinrc: on Kali kwinrc is not Nix-owned,
