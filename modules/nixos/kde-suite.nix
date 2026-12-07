@@ -13,6 +13,8 @@
       ./kde/plasma.nix
       ./kde/plasma-appletsrc.nix
       ./kde/konsole.nix
+      ../home/kwin-carry
+      ../home/kde-keys
     ];
   };
 }

@@ -1,0 +1,11 @@
+[kwin]
+_k_friendly_name=KWin
+Window Close=Alt+F4,Alt+F4,Close Window
+PinCarry=Meta+Y,none,Carry window across desktops
+KrohnkiteFocusPrev=Meta+\\,,none,Krohnkite: Focus Previous
+KrohnkiteNextLayout=Meta+\\\\,none,Krohnkite: Next Layout
+Window Maximize=Meta+Up\tMeta+PgUp,Meta+PgUp,Maximize Window
+Unbound=none,Meta+Q,Not bound
+
+[services][org.kde.krunner.desktop]
+_launch=Meta+R,Alt+Space,KRunner

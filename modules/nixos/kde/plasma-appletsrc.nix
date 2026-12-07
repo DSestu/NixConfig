@@ -48,24 +48,31 @@
             };
           };
         }
+        # Shortcut cheat sheet (modules/home/kde-keys); Meta+F1 opens it.
+        {
+          name = "local.shortcuts";
+          extraConfig = ''(widget) => { widget.globalShortcut = "Meta+F1"; }'';
+        }
         "org.kde.plasma.digitalclock"
         "org.kde.plasma.showdesktop"
       ];
     }
   ];
 
+  # Positions are the reference layout on a 1800x1125 screen; desktop-layout.js
+  # rescales them to the real screen at login and pre-writes other resolutions.
   programs.plasma.desktop.widgets = [
     {
       systemMonitor = {
         title = "Total CPU Use";
         displayStyle = "org.kde.ksysguard.linechart";
         position = {
-          horizontal = 16;
-          vertical = 32;
+          horizontal = 30;
+          vertical = 46;
         };
         size = {
-          width = 464;
-          height = 352;
+          width = 436;
+          height = 324;
         };
         sensors = [
           {
@@ -83,12 +90,12 @@
         title = "Memory Usage";
         displayStyle = "org.kde.ksysguard.linechart";
         position = {
-          horizontal = 80;
-          vertical = 528;
+          horizontal = 542;
+          vertical = 46;
         };
         size = {
-          width = 464;
-          height = 304;
+          width = 436;
+          height = 324;
         };
         sensors = [
           {
@@ -106,12 +113,12 @@
         title = "Network Speed";
         displayStyle = "org.kde.ksysguard.linechart";
         position = {
-          horizontal = 1040;
-          vertical = 32;
+          horizontal = 1054;
+          vertical = 46;
         };
         size = {
-          width = 448;
-          height = 352;
+          width = 420;
+          height = 324;
         };
         sensors = [
           {
@@ -132,12 +139,12 @@
         title = "Hard Disk Activity";
         displayStyle = "org.kde.ksysguard.linechart";
         position = {
-          horizontal = 1488;
-          vertical = 32;
+          horizontal = 1502;
+          vertical = 46;
         };
         size = {
-          width = 400;
-          height = 352;
+          width = 276;
+          height = 324;
         };
         sensors = [
           {
@@ -154,48 +161,89 @@
       };
     }
     {
-      name = "org.kde.plasma.battery";
-      position = {
-        horizontal = 480;
-        vertical = 0;
-      };
-      size = {
-        width = 560;
-        height = 240;
+      systemMonitor = {
+        title = "Disk Usage";
+        displayStyle = "org.kde.ksysguard.horizontalbars";
+        position = {
+          horizontal = 1406;
+          vertical = 398;
+        };
+        size = {
+          width = 372;
+          height = 180;
+        };
+        sensors = [
+          {
+            name = "disk/.*/usedPercent";
+            color = "125,7,11";
+            label = "Used";
+          }
+        ];
+        totalSensors = ["disk/all/usedPercent"];
+        textOnlySensors = ["disk/all/total"];
       };
     }
     {
-      name = "org.kde.plasma.volume";
+      name = "org.kde.plasma.battery";
       position = {
-        horizontal = 672;
-        vertical = 752;
+        horizontal = 110;
+        vertical = 542;
       };
       size = {
-        width = 528;
-        height = 256;
+        width = 532;
+        height = 500;
       };
     }
     {
       name = "org.kde.plasma.cameraindicator";
       position = {
-        horizontal = 896;
-        vertical = 640;
+        horizontal = 910;
+        vertical = 654;
       };
       size = {
-        width = 96;
-        height = 96;
+        width = 68;
+        height = 68;
+      };
+    }
+    {
+      # Shortcut cheat sheet (modules/home/kde-keys).
+      name = "local.shortcuts";
+      position = {
+        horizontal = 1006;
+        vertical = 606;
+      };
+      size = {
+        width = 516;
+        height = 132;
+      };
+    }
+    {
+      name = "org.kde.plasma.volume";
+      position = {
+        horizontal = 686;
+        vertical = 766;
+      };
+      size = {
+        width = 500;
+        height = 228;
       };
     }
     {
       name = "org.kde.kscreen";
       position = {
-        horizontal = 1200;
-        vertical = 752;
+        horizontal = 1214;
+        vertical = 766;
       };
       size = {
-        width = 528;
-        height = 256;
+        width = 500;
+        height = 244;
       };
     }
   ];
+
+  # Runs after plasma-manager's own widget script (priority 2) has added them.
+  programs.plasma.startup.desktopScript."desktop_layout" = {
+    text = builtins.readFile ./desktop-layout.js;
+    priority = 4;
+  };
 }

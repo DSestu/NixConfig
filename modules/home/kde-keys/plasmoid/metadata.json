@@ -1,0 +1,11 @@
+{
+  "KPlugin": {
+    "Id": "local.shortcuts",
+    "Name": "Keyboard shortcuts",
+    "Description": "Search every global shortcut, yours first",
+    "Icon": "input-keyboard",
+    "Category": "Utilities"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
