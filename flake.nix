@@ -134,6 +134,7 @@
         # Kali runs Plasma too; NixOS profiles get this via kde-suite.nix.
         ./modules/home/kwin-carry
         ./modules/home/kde-keys
+        ./modules/home/kde-activities
         # On non-NixOS hosts — critical for GUI integration:
         {targets.genericLinux.enable = true;}
         # Standalone Nix has no per-user channels (this is a flake setup), but

@@ -23,6 +23,17 @@
             ];
           };
         }
+        # Projects (modules/home/kde-activities): Meta+Space switches or
+        # creates, Meta+Shift+Space sends the focused window to a project.
+        {
+          name = "local.projects";
+          extraConfig = ''(widget) => { widget.globalShortcut = "Meta+Space"; }'';
+        }
+        {
+          name = "local.projects";
+          config.General.move = true;
+          extraConfig = ''(widget) => { widget.globalShortcut = "Meta+Shift+Space"; }'';
+        }
         "org.kde.plasma.marginsseparator"
         {
           systemTray = {

@@ -46,7 +46,10 @@ function boxFor(spec, width, height) {
 
 const report = [];
 desktops().forEach(desktop => {
-  const screen = screenGeometry(desktop.screen);
+  // Inactive activities report screen -1; their config still knows the last one.
+  desktop.currentConfigGroup = [];
+  const index = desktop.screen >= 0 ? desktop.screen : Number(desktop.readConfig("lastScreen", 0));
+  const screen = screenGeometry(Math.max(0, index));
   const placed = desktop.widgets()
     .map(w => ({ widget: w, spec: LAYOUT[layoutKey(w)] }))
     .filter(p => p.spec);
