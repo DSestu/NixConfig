@@ -370,7 +370,11 @@
           echo "WARN tailscale daemon: not running"
         end
 
-        set login_name (tailscale status --json 2>/dev/null | string match -r '"LoginName":"[^"]+"' | head -n1 | string replace -r '^"LoginName":"([^"]+)"$' '$1')
+        # Karlizen runs the personal tailnet in a second tailscaled (netns tsperso) next to the work one.
+        set ts_sock
+        test -S /run/tailscale-perso/tailscaled.sock; and set ts_sock --socket=/run/tailscale-perso/tailscaled.sock
+        # Self's login, not the first peer's: status JSON lists every peer's user too.
+        set login_name (tailscale $ts_sock status --json 2>/dev/null | ${pkgs.jq}/bin/jq -r '.User[(.Self.UserID|tostring)].LoginName // empty' 2>/dev/null)
         if test -n "$login_name"
           if test "$login_name" = "${identity.tailscaleAccount}"
             echo "PASS tailscale auth: logged in as $login_name"
