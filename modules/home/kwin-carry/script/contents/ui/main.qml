@@ -1,12 +1,11 @@
-// Carry mode: a carried window sits on all desktops (so desktop switches leave
-// it fixed, like "show on all desktops"); when carry ends it keeps only the
-// desktops visited meanwhile. Carried windows get an accent outline; toggling
-// shows a Plasma OSD.
+// Window rules the project board (modules/home/kde-switcher) relies on: windows
+// on several desktops stay still during desktop slides, alwaysEverywhere classes
+// and Meta+Shift+X put a window in every activity, and Chrome PiP keeps its
+// framerate while its window is in another activity.
 import QtQuick
 import QtQuick.Window
 import QtQml
 import org.kde.kwin
-import org.kde.kirigami as Kirigami
 
 Item {
     id: root
@@ -14,40 +13,7 @@ Item {
     // Window classes kept in every activity; default.nix fills this from its list.
     readonly property var alwaysEverywhere: []
 
-    property var carried: []
-    property var visited: new Map() // carried window -> desktops visited while carried
     property var held: new Map()    // window -> its real desktops, while held still for a slide
-
-    // The window's own desktops, as a copy (w.desktops is a live view that empties
-    // once onAllDesktops is set). Takes the window out of a slide hold.
-    function ownDesktops(w) {
-        const desks = held.has(w) ? held.get(w)
-                    : Array.from(w.onAllDesktops ? Workspace.desktops : w.desktops);
-        held.delete(w);
-        return desks;
-    }
-
-    function startCarry(w) {
-        const desks = ownDesktops(w);
-        visited.set(w, desks.indexOf(Workspace.currentDesktop) !== -1
-                       ? desks : desks.concat([Workspace.currentDesktop]));
-        w.onAllDesktops = true;
-        carried = carried.concat([w]);
-    }
-
-    function stopCarry(w) {
-        const v = visited.get(w);
-        // Visited every desktop: keep the "all desktops" flag rather than a fixed list.
-        if (Workspace.desktops.every(d => v.indexOf(d) !== -1)) w.onAllDesktops = true;
-        else w.desktops = v;
-        visited.delete(w);
-        carried = carried.filter(x => x !== w);
-    }
-
-    // Only app windows: never the desktop background, panels or other shell parts.
-    function carriable(w) {
-        return w && w.normalWindow;
-    }
 
     function osd(text) {
         osdCall.arguments = ["window-pin", text];
@@ -58,10 +24,6 @@ Item {
     function setDesks(w, desks) {
         if (Workspace.desktops.every(d => desks.indexOf(d) !== -1)) w.onAllDesktops = true;
         else w.desktops = desks;
-    }
-
-    function onDesktop(w, desk) {
-        return w.onAllDesktops || w.desktops.indexOf(desk) !== -1;
     }
 
     function inActivity(w, act) {
@@ -85,7 +47,7 @@ Item {
         sequence: "Meta+Shift+X"
         onActivated: {
             const w = Workspace.activeWindow;
-            if (!root.carriable(w)) return;
+            if (!w || !w.normalWindow) return;   // app windows only, never shell parts
             const everywhere = w.activities.length === 0;
             w.activities = everywhere ? [Workspace.currentActivity] : [];
             root.osd((everywhere ? "This activity only · " : "All activities · ") + w.caption);
@@ -100,47 +62,10 @@ Item {
         method: "showText"
     }
 
-    ShortcutHandler {
-        name: "PinCarry"
-        text: "Carry window across desktops"
-        sequence: "Meta+Y"
-        onActivated: {
-            const w = Workspace.activeWindow;
-            if (!root.carriable(w)) return;
-            if (root.carried.indexOf(w) !== -1) {
-                root.stopCarry(w);
-                root.osd("Carry off · " + w.caption);
-            } else {
-                root.startCarry(w);
-                root.osd("Carrying · " + w.caption);
-            }
-        }
-    }
-
-    ShortcutHandler {
-        name: "PinDrop"
-        text: "Remove window from this desktop"
-        sequence: "Meta+Shift+Y"
-        onActivated: {
-            const w = Workspace.activeWindow;
-            if (!root.carriable(w)) return;
-            if (root.carried.indexOf(w) !== -1) root.stopCarry(w); // dropping ends carry
-            const cur = root.ownDesktops(w);
-            const next = cur.filter(d => d !== Workspace.currentDesktop);
-            if (!next.length) { w.desktops = cur; return; } // never leave a window on zero desktops
-            w.desktops = next;
-            root.osd("Removed from this desktop · " + w.caption);
-        }
-    }
-
     Connections {
         target: Workspace
         function onCurrentDesktopChanged(previous) {
             const desk = Workspace.currentDesktop;
-            for (const w of root.carried) {
-                const v = root.visited.get(w);
-                if (v.indexOf(desk) === -1) root.visited.set(w, v.concat([desk]));
-            }
             // A window still held from the previous switch must not show on a
             // desktop it isn't on: give it its own list back before this slide.
             for (const [w, desks] of root.held) {
@@ -167,9 +92,6 @@ Item {
         }
         function onWindowRemoved(w) {
             root.held.delete(w);
-            if (root.carried.indexOf(w) === -1) return;
-            root.visited.delete(w);
-            root.carried = root.carried.filter(x => x !== w);
         }
     }
 
@@ -248,32 +170,6 @@ Item {
                      && modelData.resourceClass.toLowerCase().indexOf("chrome") !== -1
                      && !root.inActivity(modelData, Workspace.currentActivity)
             WindowThumbnail { anchors.fill: parent; client: keep.modelData; opacity: 0.01 }
-        }
-    }
-
-    // One click-through outline per carried window, drawn like KWin's tile outline.
-    Instantiator {
-        model: root.carried
-        delegate: Window {
-            required property var modelData
-
-            flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
-                   | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
-            color: "transparent"
-            x: modelData.frameGeometry.x
-            y: modelData.frameGeometry.y
-            width: modelData.frameGeometry.width
-            height: modelData.frameGeometry.height
-            visible: !modelData.minimized && root.onDesktop(modelData, Workspace.currentDesktop)
-                     && root.inActivity(modelData, Workspace.currentActivity)
-
-            Rectangle {
-                anchors.fill: parent
-                color: "transparent"
-                radius: 4
-                border.width: 3
-                border.color: Kirigami.Theme.highlightColor
-            }
         }
     }
 }

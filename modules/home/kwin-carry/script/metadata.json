@@ -1,8 +1,8 @@
 {
   "KPlugin": {
     "Id": "carry-desktops",
-    "Name": "Carry window across desktops",
-    "Description": "Meta+Y carries the focused window to every desktop you visit; Meta+Shift+Y drops it from the current one; Meta+Shift+X toggles all activities"
+    "Name": "Project window rules",
+    "Description": "Windows on several desktops stay still during desktop switches; Meta+Shift+X toggles a window between all activities and this one; Chrome PiP keeps its framerate across activities"
   },
   "X-Plasma-API": "declarativescript",
   "KPackageStructure": "KWin/Script"
