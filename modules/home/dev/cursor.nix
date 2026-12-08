@@ -68,7 +68,7 @@
         context-mode = {
           type = "stdio";
           command = "${pkgs.nodejs}/bin/node";
-          args = ["${contextModeRoot}/start.mjs"];
+          args = ["${contextModeRoot}/server.mjs"];
         };
       };
   };
@@ -106,10 +106,8 @@ in {
     ".cursor/rules/ponytail.mdc".source =
       "${sources.pluginRoots."ponytail@ponytail"}/.cursor/rules/ponytail.mdc";
 
-    # context-mode's Claude plugin injects its routing rules via a SessionStart
-    # hook; upstream ships the Cursor equivalent as an alwaysApply rule.
-    ".cursor/rules/context-mode.mdc".source =
-      "${contextModeRoot}/configs/cursor/context-mode.mdc";
+    # No context-mode rule: upstream dropped configs/cursor in v2.2.x; the
+    # MCP server now sends its routing rules as `instructions` on initialize.
   };
 
   # ~/.cursor/mcp.json is hand-maintained (it carries a postgres server whose
