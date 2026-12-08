@@ -9,7 +9,7 @@
   # session, so each version gets its own content-hashed plugin id.
   placeholder = ''readonly property string copyScript: ""'';
   qmlSource = builtins.readFile ./effect/contents/ui/main.qml;
-  # New projects get the widgets and wallpaper copied, as `kde-projects new` does.
+  # New projects get the widgets and wallpaper copied from the one they were made from.
   qmlReplaced = builtins.replaceStrings [placeholder] [''readonly property string copyScript: ${builtins.toJSON (builtins.readFile ../kde-activities/copy-desktop.js)}''] qmlSource;
   # Compare instead of lib.hasInfix: hasInfix overflows the stack on sources over ~110 KB.
   qml =
