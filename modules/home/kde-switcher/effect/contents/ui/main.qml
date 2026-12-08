@@ -415,8 +415,15 @@ KWinComponents.SceneEffect {
         for (const w of Array.from(KWinComponents.Workspace.windows)) {
             const ids = (placement[String(w.internalId)] || {})[id];
             if (ids && !(onlyHidden && shown(w, KWinComponents.Workspace.currentActivity)))
-                w.desktops = Array.from(KWinComponents.Workspace.desktops).filter(d => ids.indexOf(d.id) !== -1);
+                setDesks(w, ids);
         }
+    }
+    // Every desktop = KWin's "all desktops" flag, not a list of all: kwin-carry holds and
+    // restores listed windows on each switch, and a racing restore left them behind.
+    function setDesks(w, ids) {
+        const all = Array.from(KWinComponents.Workspace.desktops);
+        if (!ids.length || all.every(d => ids.indexOf(d.id) !== -1)) w.onAllDesktops = true;
+        else w.desktops = all.filter(d => ids.indexOf(d.id) !== -1);
     }
     // map: { activity: [desktop ids] }. An entry only exists while the desktops differ.
     function setPlacement(w, map) {
@@ -424,7 +431,7 @@ KWinComponents.SceneEffect {
         const ids = map[KWinComponents.Workspace.currentActivity] || map[acts[0]];
         const same = acts.every(a => map[a].slice().sort().join() === map[acts[0]].slice().sort().join());
         w.activities = acts;
-        w.desktops = Array.from(KWinComponents.Workspace.desktops).filter(d => ids.indexOf(d.id) !== -1);
+        setDesks(w, ids);
         if (same) delete p[key]; else p[key] = map;
         placement = p;
     }
@@ -1913,7 +1920,7 @@ KWinComponents.SceneEffect {
                                             property bool dragged
                                             property var pressTile: null
                                             property var hoverWin: null
-                                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                                             hoverEnabled: true
                                             preventStealing: true
                                             function tileAt(x, y) {
@@ -1929,7 +1936,7 @@ KWinComponents.SceneEffect {
                                                 if (effect.hoveredWindow === hoverWin) effect.hoverTo(null);
                                                 hoverWin = null;
                                             }
-                                            onPressed: mouse => { pressAt = Qt.point(mouse.x, mouse.y); dragged = false; pressTile = tileAt(mouse.x, mouse.y); }
+                                            onPressed: mouse => { pressAt = Qt.point(mouse.x, mouse.y); dragged = false; pressTile = mouse.button === Qt.RightButton ? null : tileAt(mouse.x, mouse.y); }
                                             onPositionChanged: mouse => {
                                                 if (!(mouse.buttons & Qt.LeftButton)) {
                                                     if (!effect.isOpen || effect.dragWindow) return;
@@ -1954,7 +1961,9 @@ KWinComponents.SceneEffect {
                                             onCanceled: if (effect.dragWindow) root.dragCancel()
                                             onClicked: mouse => {
                                                 const t = tileAt(mouse.x, mouse.y);
-                                                if (mouse.button === Qt.MiddleButton) {
+                                                if (mouse.button === Qt.RightButton) {
+                                                    if (t) effect.toggleAllDesktops(t.window, effect.selected, cell.modelData);
+                                                } else if (mouse.button === Qt.MiddleButton) {
                                                     if (!t) return;
                                                     if (mouse.modifiers & Qt.ControlModifier) effect.closeWin(t.window);
                                                     else effect.removeHere(t.window, effect.selected, cell.modelData);
@@ -1965,12 +1974,6 @@ KWinComponents.SceneEffect {
                                                     clickTimer.win = t.window;
                                                     clickTimer.restart();
                                                 } else effect.switchTo(effect.selected, cell.modelData);
-                                            }
-                                            onDoubleClicked: mouse => {
-                                                const t = tileAt(mouse.x, mouse.y);
-                                                if (mouse.button !== Qt.LeftButton || !t) return;
-                                                clickTimer.stop();
-                                                effect.toggleAllDesktops(t.window, effect.selected, cell.modelData);
                                             }
                                         }
                                     }
@@ -2614,7 +2617,7 @@ KWinComponents.SceneEffect {
                     readonly property var hints: effect.focusedWindow ? focusHints : normalHints
                     readonly property var normalHints: [
                         ["↑↓", "projects"], ["→←", "desktops"], ["Tab", "windows"], ["", "drag move"], ["Ctrl", "+drag add"],
-                        ["", "click go"], ["", "dbl-click all desks"], ["", "mid-click remove"], ["Ctrl", "+mid-click close all"],
+                        ["", "click go"], ["", "right-click all desks"], ["", "mid-click remove"], ["Ctrl", "+mid-click close all"],
                         ["Enter", "go"], ["F2", "rename"], ["Del", "delete"], ["Ctrl Z", "undo"], ["Esc", "close"]
                     ]
                     Repeater {
