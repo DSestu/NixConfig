@@ -2,7 +2,7 @@
   "KPlugin": {
     "Id": "local.projects",
     "Name": "Projects",
-    "Description": "Switch to, create, or move a window to a project (activity)",
+    "Description": "The current project (activity); click to open the project board",
     "Icon": "activities",
     "Category": "Windows and Tasks"
   },

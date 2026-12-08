@@ -215,7 +215,7 @@ KWinComponents.SceneEffect {
         animateTo(0);
     }
 
-    // ActivityManager over D-Bus (the same calls `kde-projects` makes).
+    // D-Bus calls (ActivityManager, PlasmaShell).
     Component { id: dbusCall; KWinComponents.DBusCall {} }
     function call(service, path, iface, method, args, done) {
         const c = dbusCall.createObject(effect, { service: service, path: path, dbusInterface: iface, method: method, arguments: args });

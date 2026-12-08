@@ -1,5 +1,7 @@
 # Implementation Plan: Project activities — V1
 
+> **Superseded (2026-12-08):** the Meta+Space popup and Meta+Shift+Space move described here were replaced by the project board, see `docs/spec-project-switcher.md`. The panel widget now only shows the project name, and `kde-projects` is gone.
+
 Source spec: `docs/spec-project-activities.md`. Tasks: `tasks/todo-project-activities.md`.
 
 ## Overview

@@ -1,7 +1,7 @@
 // Copies one activity's primary desktop (widgets with their config and layout,
 // wallpaper) to another activity's. Plasma desktop scripting API, run through
-// org.kde.PlasmaShell.evaluateScript by `kde-projects`, which fills @FROM@ and
-// @TO@ with activity ids. Prints "copied N", "skip: …" or "wait: …".
+// org.kde.PlasmaShell.evaluateScript by the project board (modules/home/kde-switcher),
+// which fills @FROM@ and @TO@ with activity ids. Prints "copied N", "skip: …" or "wait: …".
 
 const FROM = "@FROM@", TO = "@TO@";
 

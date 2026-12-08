@@ -1,5 +1,7 @@
 # Spec: Project activities (meta-workspaces) — V1
 
+> **Superseded (2026-12-08):** the Meta+Space popup and Meta+Shift+Space move described here were replaced by the project board, see `docs/spec-project-switcher.md`. The panel widget now only shows the project name, and `kde-projects` is gone.
+
 Status: approved (2026-12-07; open questions resolved with the recommendations)
 
 Since the project board ([`spec-project-switcher.md`](spec-project-switcher.md)):

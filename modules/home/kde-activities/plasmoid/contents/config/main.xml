@@ -4,7 +4,7 @@
       xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
   <kcfgfile name=""/>
   <group name="General">
-    <!-- false: Enter switches to the project. true: Enter sends the focused window there. -->
+    <!-- Legacy: marks the old move instance, so kde-switcher/free-keys.js can remove it. -->
     <entry name="move" type="Bool">
       <default>false</default>
     </entry>
