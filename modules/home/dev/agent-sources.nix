@@ -37,8 +37,8 @@
     addy-agent-skills = {
       owner = "addyosmani";
       repo = "agent-skills";
-      rev = "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74";
-      hash = "sha256-ojE2FGwmmWn3Q3eJ3AdNBUpa7E/He3Chkp7EpbYAnYc=";
+      rev = "57d90c8b288b6d87787e6451f24af6e095ef4488";
+      hash = "sha256-AjTH0d/+BcRkmM1Ltzxl8XqJ98ZxBSl5RF6TbUrpgPA=";
       plugins = {
         agent-skills = {
           version = "1.0.0";
