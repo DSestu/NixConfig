@@ -17,8 +17,12 @@ KWinComponents.SceneEffect {
     readonly property string copyScript: ""
 
     property var names: ({})              // activity id -> name
-    property var wallSrcs: ({})         // activity id -> blurred wallpaper texture (made by the board)
-    property var wallpapers: ({})         // activity id -> wallpaper image URL (primary screen); absent = unknown, fall back to the live desktop
+    property var wallpapers: ({})         // activity id -> wallpaper image URL (of wallScreen); absent = unknown, fall back to the live desktop
+    property string wallScreen: ""        // output of Plasma screen 0
+    property var wallpapersBy: ({})       // output name -> { activity id -> image URL }
+    // The wallpaper images known for output `name` (none on the others).
+    // An output's own image, else screen 0's: a blurred guess beats the live-desktop capture, which misfires on other outputs.
+    function wpsFor(name) { return Object.assign({}, wallpapers, wallpapersBy[name] || {}); }
     property string selected: ""          // project shown in the grid
     property var selectedWindow: null
     property string query: ""
@@ -99,8 +103,9 @@ KWinComponents.SceneEffect {
         return palette[(i < 0 ? 0 : i) % palette.length];
     }
     // Windows shown on desktop `did` of project `pid` (what a desktop cell draws).
-    function deskWindows(pid, did) {
-        return Array.from(KWinComponents.Workspace.windows).filter(w => (w.normalWindow || w.dialog) && !w.skipTaskbar && desksIn(w, pid).indexOf(did) !== -1);
+    // Only those on output `out` (each monitor's board shows its own windows).
+    function deskWindows(pid, did, out) {
+        return Array.from(KWinComponents.Workspace.windows).filter(w => (w.normalWindow || w.dialog) && !w.skipTaskbar && w.output && w.output.name === out && desksIn(w, pid).indexOf(did) !== -1);
     }
     function layoutRects(ws, W, H, pv, ph, gp) {
         const n = ws.length, out = [];
@@ -122,8 +127,8 @@ KWinComponents.SceneEffect {
     function name(id) { return names[id] !== undefined ? names[id] : "…"; }
     function shown(w, id) { return w.activities.length === 0 || w.activities.indexOf(id) !== -1; }
     function boardWindow(w) { return w && w.normalWindow && !w.skipTaskbar; }
-    function windowsIn(id) {
-        return Array.from(KWinComponents.Workspace.windows).filter(w => boardWindow(w) && shown(w, id));
+    function windowsIn(id, out) {
+        return Array.from(KWinComponents.Workspace.windows).filter(w => boardWindow(w) && shown(w, id) && (!out || (w.output && w.output.name === out)));
     }
 
     function rows() {
@@ -147,6 +152,7 @@ KWinComponents.SceneEffect {
         fresh = "";
         deleting = "";
         notice = "";
+        growPending = "";
         undoStack = [];
         selected = KWinComponents.Workspace.currentActivity;
         // Desktops moved with normal KDE tools since the last switch.
@@ -222,15 +228,22 @@ KWinComponents.SceneEffect {
     }
     // Plasma scripting has no activity property on a desktop, so ask per activity (the same path copy-desktop.js uses).
     // shortcut: only a plain image wallpaper is used; slideshows, packages and the default one fall back to the live desktop.
-    readonly property string wallpaperScript: "activities().forEach(a => desktopsForActivity(a).forEach(d => { d.currentConfigGroup = []; const s = d.screen < 0 ? Number(d.readConfig('lastScreen', -1)) : d.screen; if (s !== 0 || d.wallpaperPlugin !== 'org.kde.image') return; d.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General']; print(a + ' ' + d.readConfig('Image') + '\\n'); }));"
+    readonly property string wallpaperScript: "for (let s = 0; s < screenCount; s++) { const g = screenGeometry(s); print('@geo ' + s + ' ' + g.x + ' ' + g.y + '\\n'); } activities().forEach(a => desktopsForActivity(a).forEach(d => { d.currentConfigGroup = []; const s = d.screen < 0 ? Number(d.readConfig('lastScreen', -1)) : d.screen; if (s < 0 || d.wallpaperPlugin !== 'org.kde.image') return; d.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General']; print(a + ' ' + s + ' ' + d.readConfig('Image') + '\\n'); }));"
     function refreshWallpapers() {
         call("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", [wallpaperScript], r => {
-            const m = {};
+            const outs = {}, by = {};
             for (const l of String(r[0]).split("\n")) {
-                const i = l.indexOf(" "), u = l.slice(i + 1);
-                if (i > 0 && /^file:\/\/.*\.(jpe?g|png|webp|bmp)$/i.test(u)) m[l.slice(0, i)] = u;
+                const [a, n, ...rest] = l.split(" "), u = rest.join(" ");
+                if (a === "@geo") {
+                    const [gx, gy] = rest.map(Number), sc = Array.from(KWinComponents.Workspace.screens).find(o => o.geometry.x === gx && o.geometry.y === gy);
+                    if (sc) outs[n] = sc.name;
+                } else if (outs[n] && /^file:\/\/.*\.(jpe?g|png|webp|bmp)$/i.test(u)) {
+                    (by[outs[n]] = by[outs[n]] || {})[a] = u;
+                }
             }
-            wallpapers = m;
+            wallScreen = outs["0"] || "";
+            wallpapersBy = by;
+            wallpapers = by[wallScreen] || {};
         });
     }
     function refreshNames() {
@@ -299,6 +312,7 @@ KWinComponents.SceneEffect {
     property string growPending: ""    // its rail card still has to play the grow-in (once)
     property var pendingCopy: ({})     // project id → id to copy widgets + wallpaper from, on first visit
     signal pickRequested(string id)
+    signal slideRequested(string id)   // every board plays the slide to this project
     function createQuick() {
         const taken = KWinComponents.Workspace.activities.map(a => name(a));
         let n = "New project", i = 2;
@@ -733,7 +747,9 @@ KWinComponents.SceneEffect {
         id: view
         focus: true
         Component.onCompleted: effect.viewUp = true
-        readonly property bool primary: KWinComponents.SceneView.screen.name === effect.boardScreen
+        readonly property bool primary: KWinComponents.SceneView.screen.name === effect.boardScreen   // keyboard focus only
+        readonly property var wps: effect.wpsFor(KWinComponents.SceneView.screen.name)
+        readonly property var wallSrcs: boardL.item ? boardL.item.wallSrcs : ({})
         Kirigami.Theme.colorSet: Kirigami.Theme.View
         Kirigami.Theme.inherit: false
 
@@ -741,8 +757,8 @@ KWinComponents.SceneEffect {
             anchors.fill: parent
             visible: !effect.swiping
             opacity: effect.gridVal
-            readonly property bool wp: view.primary && effect.wallpapers[KWinComponents.Workspace.currentActivity] !== undefined
-            ShaderEffect { anchors.fill: parent; visible: parent.wp; property variant source: effect.wallSrcs[KWinComponents.Workspace.currentActivity] || null }
+            readonly property bool wp: view.wps[KWinComponents.Workspace.currentActivity] !== undefined
+            ShaderEffect { anchors.fill: parent; visible: parent.wp; property variant source: view.wallSrcs[KWinComponents.Workspace.currentActivity] || null }
             Loader {
                 id: backdropL
                 active: !parent.wp && !effect.swiping
@@ -774,9 +790,10 @@ KWinComponents.SceneEffect {
             onClicked: effect.close()
         }
         Loader {
+            id: boardL
             anchors.fill: parent
-            active: view.primary && !effect.swiping
-            focus: true
+            active: !effect.swiping
+            focus: view.primary
             sourceComponent: board
         }
         Loader {
@@ -805,7 +822,7 @@ KWinComponents.SceneEffect {
             outputName: dl.out
         }
         Repeater {
-            model: dl.wins
+            model: dl.wins.filter(w => w.output && w.output.name === dl.out)
             delegate: KWinComponents.WindowThumbnail {
                 required property var modelData
                 client: modelData
@@ -872,7 +889,7 @@ KWinComponents.SceneEffect {
             }
             // Docks and panels stay put, drawn once on top.
             Repeater {
-                model: effect.swipeDocks
+                model: effect.swipeDocks.filter(w => w.output && w.output.name === sv.scr.name)
                 delegate: KWinComponents.WindowThumbnail {
                     required property var modelData
                     client: modelData
@@ -980,7 +997,12 @@ KWinComponents.SceneEffect {
         FocusScope {
             id: root
             focus: true
-            readonly property var screenGeo: KWinComponents.Workspace.virtualScreenGeometry
+            // Each monitor has its own board: this screen's geometry, windows and wallpaper.
+            readonly property var scr: KWinComponents.SceneView.screen
+            readonly property var screenGeo: scr.geometry
+            readonly property bool primary: scr.name === effect.boardScreen
+            readonly property var wps: effect.wpsFor(scr.name)
+            property var wallSrcs: ({})   // activity id -> blurred wallpaper texture (a texture belongs to its own window)
             readonly property var projectRows: { effect.names; effect.query; KWinComponents.Workspace.activities; return effect.rows(); }
             readonly property real gap: Kirigami.Units.gridUnit
             // The first frame builds only the focus cell. One step per frame after it: the other cells'
@@ -992,7 +1014,7 @@ KWinComponents.SceneEffect {
             // and the blur hides them anyway); every cell and rail mini of that project shows the same texture.
             Repeater {
                 model: KWinComponents.Workspace.activities
-                onItemAdded: (i, it) => { const m = Object.assign({}, effect.wallSrcs); m[it.act] = it.master; effect.wallSrcs = m; }
+                onItemAdded: (i, it) => { const m = Object.assign({}, root.wallSrcs); m[it.act] = it.master; root.wallSrcs = m; }
                 delegate: Item {
                     id: wall
                     required property string modelData
@@ -1005,7 +1027,7 @@ KWinComponents.SceneEffect {
                         id: wallImg
                         anchors.fill: parent
                         visible: false
-                        source: effect.wallpapers[wall.act] || ""
+                        source: root.wps[wall.act] || ""
                         sourceSize.width: 320
                         fillMode: Image.PreserveAspectCrop   // background-size: cover
                         asynchronous: true
@@ -1046,8 +1068,8 @@ KWinComponents.SceneEffect {
                 const o = gridHost.mapToItem(root, 0, 0);
                 // Layout moves gridHost without a signal mapToItem would follow.
                 gridHost.x; gridHost.y; gridHost.width; wrap.width; stage.x; stage.width;
-                const vg = root.screenGeo, sg = effect.boardScreenGeo;
-                const tx = vg.x - sg.x - o.x, ty = vg.y - sg.y - o.y;
+                const vg = root.screenGeo;
+                const tx = -o.x, ty = -o.y;
                 const w = vg.width + (r.width - vg.width) * g;
                 const x = tx + (r.x - tx) * g, y = ty + (r.y - ty) * g;
                 const h = vg.height + (r.height - vg.height) * g;
@@ -1074,8 +1096,10 @@ KWinComponents.SceneEffect {
             }
             Connections {
                 target: effect
-                function onStepRequested(d) { root.stepProject(d, false); }
+                function onStepRequested(d) { if (root.primary) root.stepProject(d, false); }
+                function onSlideRequested(id) { root.slideTo(id); }
                 function onPickRequested(id) {
+                    if (!root.primary) return;
                     effect.query = "";
                     effect.railIndex = Math.max(0, root.projectRows.findIndex(r => r.id === id));
                     root.pick(id);
@@ -1188,7 +1212,13 @@ KWinComponents.SceneEffect {
             function cutSlide() { kick.running = false; pendId = ""; if (slideAnim.running) slideAnim.complete(); }
             function pick(id) {
                 if (effect.zooming || !effect.isOpen) { cutSlide(); effect.selected = id; return; }
+                effect.slideRequested(id);
+            }
+            property string slideFrom: ""
+            property string grownFor: ""
+            function slideTo(id) {
                 if (id === effect.selected && pendId === "") return;
+                slideFrom = effect.selected;
                 if (slideAnim.running) slideAnim.complete();
                 pendId = id;
                 headSnap.cw = head.width; headSnap.ch = head.height;
@@ -1206,8 +1236,8 @@ KWinComponents.SceneEffect {
                     running = false;
                     const id = root.pendId;
                     root.pendId = "";
-                    const rows = root.projectRows, a = rows.findIndex(r => r.id === effect.selected), b = rows.findIndex(r => r.id === id);
-                    if (!effect.isOpen || effect.zooming || id === effect.selected) return;
+                    const rows = root.projectRows, a = rows.findIndex(r => r.id === root.slideFrom), b = rows.findIndex(r => r.id === id);
+                    if (!effect.isOpen || effect.zooming || id === root.slideFrom) return;
                     root.slideDir = b < a ? -1 : 1;
                     effect.selected = id;
                     slideAnim.restart();
@@ -1567,7 +1597,7 @@ KWinComponents.SceneEffect {
                     anchors.rightMargin: 4
                     opacity: effect.gridVal
                     readonly property real side: (width - 380 - 28) / 2
-                    readonly property bool renamingSel: effect.renaming !== "" && effect.renaming === effect.selected
+                    readonly property bool renamingSel: root.primary && effect.renaming !== "" && effect.renaming === effect.selected
 
                     // Frozen outgoing header (see root.pick); never hidden, or it would not be re-rendered.
                     ShaderEffectSource {
@@ -1667,7 +1697,7 @@ KWinComponents.SceneEffect {
                             font.family: "Noto Sans"
                             font.pixelSize: 11
                             color: effect.mute
-                            text: { const n = effect.windowsIn(effect.selected).length; return n + (n === 1 ? " window" : " windows"); }
+                            text: { const n = effect.windowsIn(effect.selected, root.scr.name).length; return n + (n === 1 ? " window" : " windows"); }
                         }
                     }
 
@@ -1820,7 +1850,7 @@ KWinComponents.SceneEffect {
                                     opacity: effect.lacks(effect.selected, modelData.id) ? 0.38 : 1
                                     Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                                     readonly property Item miniItem: mini
-                                    readonly property string wp: effect.wallpapers[effect.selected] || ""
+                                    readonly property string wp: root.wps[effect.selected] || ""
                                     // The live desktop is only needed sharp (focus cell, zoom start) or when no wallpaper image is known.
                                     readonly property bool live: modelData === effect.focusDesktop || wp === ""
                                     // No wallpaper image known: the blurred live desktop is captured once (it would otherwise re-render every frame), per project.
@@ -1833,7 +1863,7 @@ KWinComponents.SceneEffect {
                                             ? effect.dragDs.indexOf(modelData.id) !== -1 : effect.hotD === modelData.id)
                                     readonly property var tiles: thumbs
                                     readonly property bool kbd: effect.deskNav && effect.selDesk === modelData
-                                    readonly property var wins: rank === 0 || root.stage >= rank * 4 - 3 ? effect.deskWindows(effect.selected, modelData.id) : []
+                                    readonly property var wins: rank === 0 || root.stage >= rank * 4 - 3 ? effect.deskWindows(effect.selected, modelData.id, root.scr.name) : []
                                     readonly property var rects: effect.layoutRects(wins, mini.width, mini.height, 0.07, 0.05, 0.04)
                                     Accessible.role: Accessible.Button
                                     Accessible.name: "Desktop " + modelData.name + " in " + effect.name(effect.selected)
@@ -1872,7 +1902,7 @@ KWinComponents.SceneEffect {
                                             sourceComponent: KWinComponents.DesktopBackground {
                                                 activity: effect.selected
                                                 desktop: cell.modelData
-                                                outputName: effect.boardScreen
+                                                outputName: root.scr.name
                                             }
                                         }
 
@@ -1955,7 +1985,7 @@ KWinComponents.SceneEffect {
                                         layer.textureSize: Qt.size(Math.ceil(width / 2), Math.ceil(height / 2))   // soft anyway: half resolution
                                         layer.smooth: true
                                         layer.effect: MultiEffect { maskEnabled: true; maskSource: miniMask }
-                                        ShaderEffect { anchors.fill: parent; visible: cell.wp !== ""; property variant source: effect.wallSrcs[effect.selected] || null }
+                                        ShaderEffect { anchors.fill: parent; visible: cell.wp !== ""; property variant source: root.wallSrcs[effect.selected] || null }
                                         // No wallpaper image known: the blurred live desktop is captured once, then unloaded (a live DesktopBackground re-renders the board every frame).
                                         ShaderEffectSource { id: cellLive; visible: false; anchors.fill: parent; sourceItem: cellBgL.item; live: cell.stillFor !== effect.selected }
                                         ShaderEffectSource { id: cellHeld; visible: false; anchors.fill: parent; sourceItem: cellLive; live: cell.heldFor !== effect.selected }
@@ -2344,7 +2374,8 @@ KWinComponents.SceneEffect {
                         width: railList.width
                         // A card made with "+" grows in (height pushes the "+" card down).
                         property real grow: 1
-                        Component.onCompleted: if (pid === effect.growPending) { effect.growPending = ""; if (!root.reduced) growIn.start(); }
+                        // Once per board (growPending is cleared on open): a rebuilt rail must not grow it again.
+                        Component.onCompleted: if (pid === effect.growPending && root.grownFor !== pid) { root.grownFor = pid; if (!root.reduced) growIn.start(); }
                         NumberAnimation { id: growIn; target: row; property: "grow"; from: 0; to: 1; duration: 340; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
                         height: cardCol.implicitHeight * grow
                         scale: 0.9 + 0.1 * grow
@@ -2423,13 +2454,13 @@ KWinComponents.SceneEffect {
                                             id: mc
                                             required property var modelData
                                             required property int index
-                                            readonly property var wins: on ? effect.deskWindows(row.pid, modelData.id) : []
+                                            readonly property var wins: on ? effect.deskWindows(row.pid, modelData.id, root.scr.name) : []
                                             readonly property var rects: effect.layoutRects(wins, width, height, 0.12, 0.08, 0.06)
                                             width: row.cellW
                                             height: row.cellH
                                             // Built one per frame after the cells (see root.stage), fading in.
                                             readonly property bool on: root.stage >= root.cellSteps + root.nd * row.index + index
-                                            readonly property string wp: effect.wallpapers[row.pid] || ""
+                                            readonly property string wp: root.wps[row.pid] || ""
                                             property string stillFor: ""   // project whose live desktop is captured / held / unloaded
                                             property string heldFor: ""
                                             property string goneFor: ""
@@ -2442,7 +2473,7 @@ KWinComponents.SceneEffect {
                                                 anchors.fill: parent
                                                 active: mc.on
                                                 sourceComponent: Item {
-                                                    ShaderEffect { anchors.fill: parent; visible: mc.wp !== ""; property variant source: effect.wallSrcs[row.pid] || null }
+                                                    ShaderEffect { anchors.fill: parent; visible: mc.wp !== ""; property variant source: root.wallSrcs[row.pid] || null }
                                                     // The blurred live desktop is captured once (a 49 px blur shows no live widgets), then the desktop is unloaded:
                                                     // a live DesktopBackground re-renders the board every frame.
                                                     Loader {
@@ -2453,7 +2484,7 @@ KWinComponents.SceneEffect {
                                                         sourceComponent: KWinComponents.DesktopBackground {
                                                             activity: row.pid
                                                             desktop: mc.modelData
-                                                            outputName: effect.boardScreen
+                                                            outputName: root.scr.name
                                                         }
                                                     }
                                                     // Two hops: the second texture keeps the picture once the first one loses its source.
@@ -2555,7 +2586,7 @@ KWinComponents.SceneEffect {
                                     font.family: "Noto Sans"
                                     font.pixelSize: 10
                                     color: effect.faint
-                                    text: String(effect.windowsIn(row.pid).length)
+                                    text: String(effect.windowsIn(row.pid, root.scr.name).length)
                                 }
                             }
                         }
