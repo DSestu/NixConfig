@@ -22,16 +22,16 @@
     "contents/ui/main.qml" = pkgs.writeText "main.qml" qml;
   };
 in {
-  # KWin script: Meta+Y carries the focused window to every desktop you visit,
-  # Meta+Shift+Y removes it from the current one, Meta+Shift+X toggles it between
-  # all activities and this one; alwaysEverywhere windows are in every activity.
+  # KWin script: windows on several desktops stay still during desktop switches,
+  # Meta+Shift+X toggles the focused window between all activities and this one,
+  # alwaysEverywhere windows are in every activity, Chrome PiP keeps its framerate.
   # KWin loads it from here.
   xdg.dataFile."kwin/scripts/${id}".source = package;
 
   # Enable it by key, not via a managed kwinrc: on Kali kwinrc is not Nix-owned,
   # and on NixOS plasma-manager merges keys, so a single key write fits both.
   # Previous versions are unloaded from a running KWin (it would otherwise keep
-  # them, and both would answer Meta+Y) and their keys dropped. The D-Bus calls
+  # them, and both would answer Meta+Shift+X) and their keys dropped. The D-Bus calls
   # are best effort: no session bus (boot, TTY) just means no live reload.
   home.activation.enableKwinCarryDesktops = let
     kwin = method: arg: "${pkgs.dbus}/bin/dbus-send --session --type=method_call --dest=org.kde.KWin ${method} ${arg} >/dev/null 2>&1 || true";
