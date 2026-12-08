@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bump one releases.nix entry to its repo's latest stable GitHub release
-# (pre-releases are skipped). Rewrites releases.nix in place and writes the
+# (pre-releases are skipped unless the entry sets `prerelease = true`). Rewrites releases.nix in place and writes the
 # PR title/branch/body to $GITHUB_OUTPUT (stdout when run locally). Prints
 # nothing when current.
 #
@@ -14,7 +14,12 @@ field() { nix eval --impure --raw --expr "(import ./$file).\"$name\".$1"; }
 owner=$(field owner) repo=$(field repo)
 old_ver=$(field version) old_hash=$(field hash)
 
-tag=$(gh api "repos/$owner/$repo/releases/latest" --jq .tag_name)
+if [ "$(nix eval --impure --expr "(import ./$file).\"$name\".prerelease or false")" = true ]; then
+  # Newest release of any kind (the list is newest first).
+  tag=$(gh api "repos/$owner/$repo/releases?per_page=1" --jq '.[0].tag_name')
+else
+  tag=$(gh api "repos/$owner/$repo/releases/latest" --jq .tag_name)
+fi
 new_ver=${tag#v}
 [ "$old_ver" = "$new_ver" ] && exit 0
 
