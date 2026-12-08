@@ -163,6 +163,7 @@ Item {
         }
         function onWindowAdded(w) {
             root.keepEverywhere(w);
+            hideKeep.restart();
         }
         function onWindowRemoved(w) {
             root.held.delete(w);
@@ -218,11 +219,23 @@ Item {
     // Chrome on Wayland draws only when KWin reports its last frame shown, and a window in
     // another activity is never shown: its tab's picture-in-picture stutters. While a PiP is
     // open, a 1 px near-transparent thumbnail of each hidden Chrome window keeps it shown.
+    readonly property string keepTitle: "kwin-carry pip keep-alive"
+    // The keep-alive thumbnails are windows too: out of the taskbar, Alt+Tab and the project
+    // board. Swept a moment after a window appears, as its title arrives after windowAdded.
+    Timer {
+        id: hideKeep
+        interval: 200
+        onTriggered: {
+            for (const w of Array.from(Workspace.windows))
+                if (w.caption === root.keepTitle && !w.skipTaskbar) w.skipTaskbar = w.skipSwitcher = w.skipPager = true;
+        }
+    }
     readonly property bool pipOpen: Array.from(Workspace.windows).some(w => w.caption === "Picture-in-picture")
     Instantiator {
         model: Workspace.windows
         delegate: Window {
             id: keep
+            title: root.keepTitle
             required property var modelData
             flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
                    | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
