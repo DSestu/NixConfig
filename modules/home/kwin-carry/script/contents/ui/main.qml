@@ -54,6 +54,12 @@ Item {
         osdCall.call();
     }
 
+    // A list of every desktop becomes the flag, so the window is never held again.
+    function setDesks(w, desks) {
+        if (Workspace.desktops.every(d => desks.indexOf(d) !== -1)) w.onAllDesktops = true;
+        else w.desktops = desks;
+    }
+
     function onDesktop(w, desk) {
         return w.onAllDesktops || w.desktops.indexOf(desk) !== -1;
     }
@@ -139,7 +145,7 @@ Item {
             // desktop it isn't on: give it its own list back before this slide.
             for (const [w, desks] of root.held) {
                 if (desks.indexOf(desk) !== -1) continue;
-                w.desktops = desks;
+                root.setDesks(w, desks);
                 root.held.delete(w);
             }
             // KWin's slide only keeps "all desktops" windows still; a window on both
@@ -172,7 +178,7 @@ Item {
         id: holdTimer
         interval: 1000
         onTriggered: {
-            for (const [w, desks] of root.held) w.desktops = desks;
+            for (const [w, desks] of root.held) root.setDesks(w, desks);
             root.held.clear();
         }
     }
