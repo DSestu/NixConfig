@@ -116,8 +116,9 @@
       hash = "sha256-qPFpAfqvu99OMqCqXiNjz2nvopdPFvKiVq+ub2ZrlsA=";
       plugins = {
         context-mode = {
-          version = "1.0.169";
-          pluginSubpath = "";
+          version = "2.2.7";
+          # Upstream moved the plugin out of the repo root in v2.2.x.
+          pluginSubpath = "plugins/claude-code";
           skillsSubpath = "skills";
         };
       };
