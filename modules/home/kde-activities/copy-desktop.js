@@ -31,17 +31,20 @@ if (!src) print("skip: no desktop for " + FROM);
 else if (!dst) print("wait: " + TO + " is not on screen 0 yet");
 else if (dst.widgets().length) print("skip: target already has widgets");
 else {
+  // The stored box for this screen size: w.geometry reads it inset by the applet
+  // margins, so setting that back shifts every widget ~16 px.
+  const sg = screenGeometry(0), stored = {};
+  src.currentConfigGroup = [];
+  String(src.readConfig("ItemGeometries-" + sg.width + "x" + sg.height, "")).split(";").forEach(e => {
+    const m = e.match(/^Applet-(\d+):([\d.]+),([\d.]+),([\d.]+),([\d.]+)/);
+    if (m) stored[m[1]] = { x: +m[2], y: +m[3], width: +m[4], height: +m[5] };
+  });
   const ids = {}; // source applet id -> new applet id
   src.widgets().forEach(w => {
-    const g = w.geometry;
-    // System monitor presets (…systemmonitor.cpu) are copied as the generic
-    // plugin plus their config (face, sensors, title), as NixOS declares them.
-    // shortcut: on Plasma 6.6 a system monitor added by script has no face
-    // controller until plasmashell restarts, so it is blank until the next
-    // login; revisit when KDE fixes it (plasma-workspace MR 5338 is related).
-    const type = w.type.indexOf("org.kde.plasma.systemmonitor") === 0 ? "org.kde.plasma.systemmonitor" : w.type;
-    const copy = dst.addWidget(type, g.x, g.y, g.width, g.height);
-    // addWidget insets the box by the applet margins; set the exact one.
+    const g = stored[w.id] || w.geometry;
+    // Keep the preset type (…systemmonitor.cpu): copied as the generic
+    // systemmonitor, Plasma 6.6 draws it blank even with the same config.
+    const copy = dst.addWidget(w.type, g.x, g.y, g.width, g.height);
     copy.geometry = { x: g.x, y: g.y, width: g.width, height: g.height };
     copyGroup(w, copy, []);
     copy.reloadConfig(); // system monitors load their face before the config lands

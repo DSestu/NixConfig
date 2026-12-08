@@ -54,7 +54,7 @@ KWinComponents.SceneEffect {
         property: "gridVal"
         duration: Kirigami.Units.longDuration * 1.5   // ~300 ms, follows the animation speed setting
         easing.type: Easing.OutCubic
-        onFinished: if (!effect.isOpen) effect.visible = false
+        onFinished: if (!effect.isOpen) { effect.visible = false; effect.viewUp = false; }
     }
     function animateTo(v) {
         zoomAnim.stop();
@@ -135,12 +135,16 @@ KWinComponents.SceneEffect {
         return out;
     }
 
-    function open(withWindow) {
+    function open(withWindow, retry) {
+        if (swiping) { swipeFinish(false); swiping = false; stripIn = 0; swipeCommitted = false; }
+        if (!retry) openCheck.tries = 0;
+        openCheck.withWindow = !!withWindow;
         hoverDesk = null;
         refreshNames();
         refreshWallpapers();
         query = "";
         renaming = "";
+        fresh = "";
         deleting = "";
         notice = "";
         undoStack = [];
@@ -166,9 +170,28 @@ KWinComponents.SceneEffect {
         isOpen = true;
         gridVal = 0;
         visible = true;
+        openCheck.restart();
         // Building the board takes a long first frame; start the zoom after it so it isn't eaten.
         gridVal = 0.002;        // non-zero opacity so the first render of everything happens before the zoom
         openKick.running = true;
+    }
+    // KWin silently drops a start while another full-screen effect runs (e.g. the desktop
+    // switch animation), the keyboard is grabbed, or the QML isn't ready, yet keeps `visible`
+    // true. If no view came up, reset and retry (~1 s); never close a board still building.
+    property bool viewUp: false   // a view exists (set by the delegate)
+    Timer {
+        id: openCheck
+        interval: 250             // a view builds in ~60 ms
+        property bool withWindow
+        property int tries: 0
+        onTriggered: {
+            if (effect.swiping) { if (!effect.viewUp) effect.swipeFail(); return; }
+            if (!effect.isOpen || effect.viewUp) return;
+            openKick.running = false;
+            effect.isOpen = false;
+            effect.visible = false;
+            if (++tries <= 4) effect.open(withWindow, true);
+        }
     }
     FrameAnimation {
         id: openKick
@@ -229,12 +252,35 @@ KWinComponents.SceneEffect {
     // --- Project actions ---------------------------------------------------
     // Switch first, then close: the zoom lands on the desktop you picked.
     function switchTo(id, desktop, window) {
+        fresh = "";
+        if (pendingCopy[id]) {
+            copier.from = pendingCopy[id]; copier.to = id; copier.tries = 0; copier.start();
+            const pc = Object.assign({}, pendingCopy); delete pc[id]; pendingCopy = pc;
+        }
         applyPlacement(id, true);   // those windows are hidden now: no flash
-        KWinComponents.Workspace.currentActivity = id;
-        if (desktop) KWinComponents.Workspace.currentDesktop = desktop;
-        if (window) KWinComponents.Workspace.activeWindow = window;
+        const target = desktop || KWinComponents.Workspace.currentDesktop;
+        if (id === KWinComponents.Workspace.currentActivity) landOn(target, window);
+        else {
+            // The activity switch is asynchronous: until it lands, a window shared with the
+            // old project still has its old desktops and activating it would jump there.
+            pendingGo = { id: id, desktop: target, window: window || null };
+            pendingGoTimeout.restart();
+            KWinComponents.Workspace.currentActivity = id;
+        }
         close();
+        focusDesktop = target;      // zoom into the picked desktop, even before KWin is there
         zoomOn = selected === id;
+    }
+    property var pendingGo: null
+    function landOn(desktop, window) {
+        KWinComponents.Workspace.currentDesktop = desktop;
+        if (window) KWinComponents.Workspace.activeWindow = window;
+        KWinComponents.Workspace.currentDesktop = desktop;   // activating may have moved it
+    }
+    Timer {
+        id: pendingGoTimeout
+        interval: 1000
+        onTriggered: if (effect.pendingGo) { const g = effect.pendingGo; effect.pendingGo = null; effect.landOn(g.desktop, g.window); }
     }
     function create(label) {
         const n = label.trim();
@@ -246,6 +292,39 @@ KWinComponents.SceneEffect {
             switchTo(id);
             copier.from = from; copier.to = id; copier.tries = 0; copier.start();
         });
+    }
+    // "+" card: create "New project" without leaving the board; the rail grows it in, the
+    // board slides to it and its name opens for typing (Enter names it and goes there).
+    property string fresh: ""          // project just made with "+", until named or left
+    property string growPending: ""    // its rail card still has to play the grow-in (once)
+    property var pendingCopy: ({})     // project id → id to copy widgets + wallpaper from, on first visit
+    signal pickRequested(string id)
+    function createQuick() {
+        const taken = KWinComponents.Workspace.activities.map(a => name(a));
+        let n = "New project", i = 2;
+        while (taken.indexOf(n) !== -1) n = "New project " + i++;
+        const from = KWinComponents.Workspace.currentActivity;
+        am("AddActivity", [n], r => {
+            const id = r[0];
+            growPending = id;   // before `names`: that rebuilds the rail
+            fresh = id;
+            const m = Object.assign({}, names); m[id] = n; names = m;
+            const pc = Object.assign({}, pendingCopy); pc[id] = from; pendingCopy = pc;
+            freshPick.tries = 0;
+            freshPick.start();
+        });
+    }
+    // The activity list updates a moment after AddActivity answers.
+    Timer {
+        id: freshPick
+        interval: 16
+        property int tries: 0
+        onTriggered: {
+            if (!effect.isOpen || !effect.fresh) return;
+            if (KWinComponents.Workspace.activities.indexOf(effect.fresh) === -1) { if (++tries < 60) start(); return; }
+            effect.pickRequested(effect.fresh);
+            effect.renaming = effect.fresh;
+        }
     }
     function rename(id, label) {
         renaming = "";
@@ -434,6 +513,13 @@ KWinComponents.SceneEffect {
             effect.previousActivity = effect.lastActivity;
             effect.syncPlacement(id);
             effect.lastActivity = id;
+            if (effect.pendingGo && effect.pendingGo.id === id) {
+                const g = effect.pendingGo;
+                effect.pendingGo = null;
+                pendingGoTimeout.stop();
+                effect.landOn(g.desktop, g.window);
+            }
+            if (effect.swipeAwait) swipeKick.running = true;
         }
         function onActivitiesChanged() { effect.refreshNames(); }
     }
@@ -442,57 +528,224 @@ KWinComponents.SceneEffect {
         name: "Project Board"
         text: "Project board: switch, create, organize projects"
         sequence: "Meta+Space"
-        onActivated: effect.isOpen ? effect.close() : effect.open(false)
+        onActivated: { if (!effect.isOpen) effect.open(false); else if (effect.viewUp) effect.close(); }
     }
-    // Touchpad: 4 fingers up opens the board, 4 down zooms back into the current desktop;
-    // 3 fingers up/down while open: one project per swipe (natural scrolling: up = next).
-    // They act mid-swipe: KWin only fires `activated` after a long stroke (progress 1).
+    // Touchpad. A 4-finger tap toggles the board: libinput drops taps over 3 fingers, so
+    // board-tap.py (default.nix) reads the touchpad and invokes this action.
+    // 4 fingers up/down switch project (on the desktop) or step the board's projects;
+    // 3 fingers up/down step the board's projects. One step per swipe (natural scrolling:
+    // up = next), acting mid-swipe: KWin only fires `activated` after a long stroke.
+    KWinComponents.ShortcutHandler {
+        name: "Project Board Tap"
+        text: "Project board toggle for the 4-finger tap (no key)"
+        onActivated: { if (!effect.isOpen) effect.open(false); else if (effect.viewUp) effect.tapClose(); }
+    }
     signal stepRequested(int d)
-    function swipeOpen() { if (!effect.isOpen) effect.open(false); }
     // Zooms into the desktop under the pointer (in the shown project), else back where we were.
-    function swipeClose() {
+    function tapClose() {
         if (!effect.isOpen) return;
         if (effect.hoverDesk) { effect.switchTo(effect.selected, effect.hoverDesk); return; }
         effect.selected = KWinComponents.Workspace.currentActivity;
         effect.close();
     }
     function swipeStep(d) { if (effect.isOpen && !effect.dragWindow && !effect.deleting) effect.stepRequested(d); }
+    // On the desktop: the next/previous project in the rail order, stopping at the ends.
+    function swipeProject(d) {
+        if (effect.isOpen) { swipeStep(d); return; }
+        const acts = KWinComponents.Workspace.activities, i = acts.indexOf(KWinComponents.Workspace.currentActivity) + d;
+        if (i < 0 || i >= acts.length) return;
+        applyPlacement(acts[i], true);   // those windows are hidden now: no flash
+        // Land on the same desktop slot: restored once the (asynchronous) switch is done.
+        pendingGo = { id: acts[i], desktop: KWinComponents.Workspace.currentDesktop, window: null };
+        pendingGoTimeout.restart();
+        KWinComponents.Workspace.currentActivity = acts[i];
+    }
+
+    // --- Project swipe mode (4 fingers, board closed) ------------------------
+    // While the fingers move, this same effect shows a light full-screen view (no board): the old desktop
+    // recedes, the target project's same desktop slot slides over it, a strip of projects sits at the left edge.
+    // Windows of the two desktops are thumbnails at their real geometry; docks/panels are drawn once, static, on top.
+    property bool swiping: false
+    property int swipeDir: 0
+    property string swipeFrom: ""
+    property string swipeTo: ""           // "" at the first/last project
+    property string swipeHi: ""           // project lit in the strip
+    property real swipeT: 0
+    property real swipeRaw: 0
+    property real swipeBump: 0
+    property real stripIn: 0
+    property int swipeGoing: -1           // animation target (1 commit, 0 cancel), -1 none
+    property bool swipeHeld: false        // fingers down
+    property bool swipeDead: false        // KWin refused to start the view: fall back to the instant switch
+    property bool swipeCommitted: false
+    property bool swipeAwait: false       // activity switch requested, not landed yet
+    property var swipeOldWins: []
+    property var swipeNewWins: []
+    property var swipeDocks: []
+    readonly property bool swipeReduced: Kirigami.Units.longDuration === 0
+    readonly property var swipeEase: [0.16, 1, 0.3, 1, 1, 1]   // cubic-bezier(.16, 1, .3, 1)
+
+    function layerWins(act, desk) {
+        return stackedWindows().filter(w => (w.normalWindow || w.dialog) && !w.skipTaskbar && !w.minimized && desksIn(w, act).indexOf(desk.id) !== -1);
+    }
+    function stackedWindows() {
+        const st = KWinComponents.Workspace.stackingOrder;
+        return Array.from(st && st.length ? st : KWinComponents.Workspace.windows);
+    }
+    function swipeMove(d, p) {
+        if (isOpen) return;
+        swipeRaw = Math.max(0, Math.min(1, p * 1.6));
+        if (!swipeHeld) { swipeHeld = true; swipeDead = false; swipeBegin(d); }
+        if (swiping && swipeTo !== "" && swipeGoing < 0) swipeT = swipeRaw;
+    }
+    function swipeBegin(d) {
+        if (swiping) swipeFinish(false);   // a new swipe finishes the previous one
+        const acts = KWinComponents.Workspace.activities, base = pendingGo ? pendingGo.id : KWinComponents.Workspace.currentActivity;
+        const i = acts.indexOf(base) + d, desk = KWinComponents.Workspace.currentDesktop;
+        swipeDir = d;
+        swipeFrom = base;
+        swipeTo = i >= 0 && i < acts.length ? acts[i] : "";
+        swipeHi = swipeTo || base;
+        swipeT = 0;
+        swipeBump = 0;
+        swipeGoing = -1;
+        swipeCommitted = false;
+        swipeOldWins = layerWins(base, desk);
+        swipeNewWins = swipeTo ? layerWins(swipeTo, desk) : [];
+        swipeDocks = stackedWindows().filter(w => w.dock);
+        swiping = true;
+        if (!visible) { viewUp = false; visible = true; openCheck.restart(); }
+        swipeStrip(1);
+        if (!swipeTo && !swipeReduced) bumpAnim.restart();
+    }
+    function swipeStrip(to) {
+        stripAnim.stop();
+        stripAnim.to = to;
+        stripAnim.duration = swipeReduced ? 120 : 400;
+        stripAnim.start();
+    }
+    function swipeRelease() {
+        if (!swipeHeld) return;
+        swipeHeld = false;
+        if (swipeDead) { if (swipeT >= 0.15 || swipeRaw >= 0.15) swipeProject(swipeDir); return; }
+        if (!swiping) return;
+        if (!swipeTo) { swipeLinger(1100); return; }
+        swipeGoing = swipeT >= 0.15 ? 1 : 0;
+        swipeAnim.stop();
+        swipeAnim.from = swipeT;
+        swipeAnim.to = swipeGoing;
+        swipeAnim.duration = swipeReduced ? 120 : Math.max(1, 420 * Math.abs(swipeGoing - swipeT));
+        swipeAnim.start();
+    }
+    function swipeDone() {
+        if (swipeGoing === 1) swipeCommit();   // the strip leaves ~1.1 s after landing (swipeLanded)
+        else swipeLinger(0);
+    }
+    function swipeCommit() {
+        if (swipeCommitted) return;
+        swipeCommitted = true;
+        swipeAwait = swiping;
+        applyPlacement(swipeTo, true);   // those windows are hidden now: no flash
+        // Same desktop slot, restored once the (asynchronous) switch is done.
+        pendingGo = { id: swipeTo, desktop: KWinComponents.Workspace.currentDesktop, window: null };
+        pendingGoTimeout.restart();
+        if (swipeAwait) swipeAwaitTimeout.restart();
+        KWinComponents.Workspace.currentActivity = swipeTo;
+    }
+    function swipeLanded() {
+        swipeAwait = false;
+        swipeAwaitTimeout.stop();
+        swipeLinger(1100);
+    }
+    // The strip slides out after ms, then the effect hides.
+    function swipeLinger(ms) { stripTimer.interval = Math.max(1, ms); stripTimer.restart(); }
+    // Immediately: stop everything, commit a swipe that was on its way to a switch, and hide (or keep the view for the next swipe).
+    function swipeFinish(hide) {
+        swipeAnim.stop(); bumpAnim.stop(); stripAnim.stop(); stripTimer.stop(); swipeAwaitTimeout.stop(); swipeKick.running = false;
+        if (swiping && swipeTo && swipeGoing === 1) swipeCommit();
+        swipeAwait = false;
+        swipeAwaitTimeout.stop();
+        swipeT = 0; swipeBump = 0; swipeGoing = -1; swipeOldWins = []; swipeNewWins = []; swipeDocks = [];
+        if (hide) { swiping = false; stripIn = 0; swipeCommitted = false; if (!isOpen) { visible = false; viewUp = false; } }
+    }
+    function swipeFail() { if (swipeHeld) swipeDead = true; swipeFinish(true); }
+    NumberAnimation {
+        id: swipeAnim
+        target: effect
+        property: "swipeT"
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: effect.swipeEase
+        onFinished: effect.swipeDone()
+    }
+    NumberAnimation {
+        id: stripAnim
+        target: effect
+        property: "stripIn"
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: effect.swipeEase
+        onFinished: if (effect.stripIn <= 0.001 && effect.swiping) effect.swipeFinish(true)
+    }
+    Timer {
+        id: stripTimer
+        onTriggered: effect.swipeStrip(0)
+    }
+    SequentialAnimation {   // first/last project: the desktop gives a little and comes back
+        id: bumpAnim
+        NumberAnimation { target: effect; property: "swipeBump"; to: -effect.swipeDir * 0.025; duration: 120; easing.type: Easing.OutCubic }
+        NumberAnimation { target: effect; property: "swipeBump"; to: 0; duration: 200; easing.type: Easing.OutBack; easing.overshoot: 3 }
+    }
+    // The switch did not land in time: show the real desktop anyway.
+    Timer { id: swipeAwaitTimeout; interval: 1000; onTriggered: effect.swipeLanded() }
+    // Landed: wait one frame so the real desktop is already drawn underneath.
+    FrameAnimation { id: swipeKick; onTriggered: { running = false; if (effect.swipeAwait) effect.swipeLanded(); } }
+
     component Swipe: KWinComponents.SwipeGestureHandler {
         id: sw
         property int fired: 0              // thresholds passed in this swipe
         property var thresholds: [0.15]    // progress points that act once each
         signal act()
+        signal moved(real p)               // every progress update
+        signal released()                  // fingers up: activated or cancelled
         deviceType: KWinComponents.SwipeGestureHandler.Device.Touchpad
-        onProgressChanged: { while (fired < thresholds.length && progress >= thresholds[fired]) { fired++; act(); } }
-        onActivated: { if (fired === 0) act(); fired = 0; }
-        onCancelled: fired = 0
+        onProgressChanged: { moved(progress); while (fired < thresholds.length && progress >= thresholds[fired]) { fired++; act(); } }
+        onActivated: { if (fired === 0) act(); fired = 0; released(); }
+        onCancelled: { fired = 0; released(); }
     }
-    Swipe { direction: KWinComponents.SwipeGestureHandler.Direction.Up; fingerCount: 4; onAct: effect.swipeOpen() }
-    Swipe { direction: KWinComponents.SwipeGestureHandler.Direction.Down; fingerCount: 4; onAct: effect.swipeClose() }
+    // 4 fingers on the desktop follow the fingers (swipe mode); with the board open they step its projects.
+    component ProjectSwipe: Swipe {
+        required property int d
+        onAct: if (effect.isOpen) effect.swipeStep(d)
+        onMoved: p => effect.swipeMove(d, p)
+        onReleased: effect.swipeRelease()
+    }
+    ProjectSwipe { direction: KWinComponents.SwipeGestureHandler.Direction.Up; fingerCount: 4; d: 1 }
+    ProjectSwipe { direction: KWinComponents.SwipeGestureHandler.Direction.Down; fingerCount: 4; d: -1 }
     Swipe { direction: KWinComponents.SwipeGestureHandler.Direction.Up; fingerCount: 3; onAct: effect.swipeStep(1) }
     Swipe { direction: KWinComponents.SwipeGestureHandler.Direction.Down; fingerCount: 3; onAct: effect.swipeStep(-1) }
     KWinComponents.ShortcutHandler {
         name: "Project Board Window"
         text: "Project board with the focused window selected"
         sequence: "Meta+Shift+Space"
-        onActivated: effect.isOpen ? effect.close() : effect.open(true)
+        onActivated: { if (!effect.isOpen) effect.open(true); else if (effect.viewUp) effect.close(); }
     }
 
     delegate: FocusScope {
         id: view
         focus: true
+        Component.onCompleted: effect.viewUp = true
         readonly property bool primary: KWinComponents.SceneView.screen.name === effect.boardScreen
         Kirigami.Theme.colorSet: Kirigami.Theme.View
         Kirigami.Theme.inherit: false
 
         Item {
             anchors.fill: parent
+            visible: !effect.swiping
             opacity: effect.gridVal
             readonly property bool wp: view.primary && effect.wallpapers[KWinComponents.Workspace.currentActivity] !== undefined
             ShaderEffect { anchors.fill: parent; visible: parent.wp; property variant source: effect.wallSrcs[KWinComponents.Workspace.currentActivity] || null }
             Loader {
                 id: backdropL
-                active: !parent.wp
+                active: !parent.wp && !effect.swiping
                 anchors.fill: parent
                 visible: false
                 sourceComponent: KWinComponents.DesktopBackground {
@@ -522,9 +775,202 @@ KWinComponents.SceneEffect {
         }
         Loader {
             anchors.fill: parent
-            active: view.primary
+            active: view.primary && !effect.swiping
             focus: true
             sourceComponent: board
+        }
+        Loader {
+            anchors.fill: parent
+            active: effect.swiping
+            sourceComponent: swipeView
+        }
+        // Esc or any click ends swipe mode at once.
+        MouseArea { anchors.fill: parent; enabled: effect.swiping; onPressed: effect.swipeFinish(true) }
+        Keys.onEscapePressed: if (effect.swiping) effect.swipeFinish(true)
+    }
+
+
+    // One desktop of one project: its live desktop (widgets included) and its windows at their real geometry.
+    component DeskLayer: Item {
+        id: dl
+        required property string act
+        required property var wins
+        required property rect sg
+        required property string out
+        clip: true
+        KWinComponents.DesktopBackground {
+            anchors.fill: parent
+            activity: dl.act
+            desktop: KWinComponents.Workspace.currentDesktop
+            outputName: dl.out
+        }
+        Repeater {
+            model: dl.wins
+            delegate: KWinComponents.WindowThumbnail {
+                required property var modelData
+                client: modelData
+                x: modelData.frameGeometry.x - dl.sg.x
+                y: modelData.frameGeometry.y - dl.sg.y
+                width: modelData.frameGeometry.width
+                height: modelData.frameGeometry.height
+            }
+        }
+    }
+
+    Component {
+        id: swipeView
+
+        Item {
+            id: sv
+            readonly property var scr: KWinComponents.SceneView.screen
+            readonly property rect sg: scr.geometry
+            readonly property real t: effect.swipeT
+            readonly property int d: effect.swipeDir
+            readonly property bool rm: effect.swipeReduced
+            readonly property int slot: Array.from(KWinComponents.Workspace.desktops).indexOf(KWinComponents.Workspace.currentDesktop)
+
+            Rectangle { anchors.fill: parent; color: "black" }
+            // Old desktop: recedes and dims.
+            DeskLayer {
+                id: oldL
+                width: parent.width
+                height: parent.height
+                act: effect.swipeFrom
+                wins: effect.swipeOldWins
+                sg: sv.sg
+                out: sv.scr.name
+                visible: sv.rm || sv.t < 1
+                scale: sv.rm ? 1 : 1 - 0.05 * sv.t
+                y: sv.rm ? 0 : (-sv.d * 0.02 * sv.t + effect.swipeBump) * height
+                Rectangle { anchors.fill: parent; color: "black"; opacity: sv.rm ? 0 : 0.5 * sv.t }
+            }
+            // New desktop (same slot) slides over it, with a soft shadow on its leading edge.
+            Kirigami.ShadowedRectangle {
+                visible: !sv.rm && newL.active && sv.t > 0 && sv.t < 1
+                width: parent.width
+                height: parent.height
+                y: newL.y
+                color: "black"
+                shadow.size: 80
+                shadow.yOffset: -sv.d * 30
+                shadow.color: Qt.rgba(0, 0, 0, 0.6)
+            }
+            Loader {
+                id: newL
+                active: effect.swipeTo !== ""
+                width: parent.width
+                height: parent.height
+                visible: sv.t > 0
+                opacity: sv.rm ? sv.t : 1
+                y: sv.rm ? 0 : sv.d * (1 - sv.t) * height
+                sourceComponent: DeskLayer {
+                    act: effect.swipeTo
+                    wins: effect.swipeNewWins
+                    sg: sv.sg
+                    out: sv.scr.name
+                }
+            }
+            // Docks and panels stay put, drawn once on top.
+            Repeater {
+                model: effect.swipeDocks
+                delegate: KWinComponents.WindowThumbnail {
+                    required property var modelData
+                    client: modelData
+                    x: modelData.frameGeometry.x - sv.sg.x
+                    y: modelData.frameGeometry.y - sv.sg.y
+                    width: modelData.frameGeometry.width
+                    height: modelData.frameGeometry.height
+                }
+            }
+            // Strip of projects, your slot lit in each.
+            Item {
+                id: strip
+                anchors.left: parent.left
+                anchors.leftMargin: parent.width * 0.014
+                anchors.verticalCenter: parent.verticalCenter
+                width: 96
+                height: col.height
+                opacity: effect.stripIn
+                transform: Translate { x: sv.rm ? 0 : -(1 - effect.stripIn) * 1.3 * strip.width }
+                Column {
+                    id: col
+                    spacing: 8
+                    Repeater {
+                        model: KWinComponents.Workspace.activities
+                        delegate: Item {
+                            id: th
+                            required property string modelData
+                            readonly property bool on: modelData === effect.swipeHi
+                            readonly property color acc: effect.accent(modelData)
+                            width: 96
+                            height: 60
+                            opacity: on ? 1 : 0.5
+                            scale: on ? 1 : 0.92
+                            Behavior on opacity { enabled: !sv.rm; NumberAnimation { duration: 250 } }
+                            Behavior on scale { enabled: !sv.rm; NumberAnimation { duration: 350; easing.type: Easing.BezierSpline; easing.bezierCurve: effect.swipeEase } }
+                            Kirigami.ShadowedRectangle {
+                                anchors.fill: parent
+                                radius: 7
+                                color: "black"
+                                opacity: th.on ? 1 : 0
+                                shadow.size: 30
+                                shadow.yOffset: 10
+                                shadow.color: Qt.rgba(0, 0, 0, 0.5)
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -2
+                                radius: 9
+                                color: "transparent"
+                                border.width: 2
+                                border.color: th.acc
+                                visible: th.on
+                            }
+                            Item {
+                                anchors.fill: parent
+                                layer.enabled: true
+                                layer.effect: MultiEffect { maskEnabled: true; maskSource: thMask }
+                                Rectangle { anchors.fill: parent; color: Qt.darker(th.acc, 2.4) }
+                                Image {
+                                    anchors.fill: parent
+                                    source: effect.wallpapers[th.modelData] || ""
+                                    sourceSize: Qt.size(192, 120)
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                    visible: source != ""
+                                }
+                                Grid {
+                                    anchors.fill: parent
+                                    anchors.margins: 3
+                                    columns: 3
+                                    spacing: 2
+                                    Repeater {
+                                        model: 9
+                                        delegate: Rectangle {
+                                            required property int index
+                                            width: (parent.width - 4) / 3
+                                            height: (parent.height - 4) / 3
+                                            radius: 2
+                                            color: index === sv.slot ? Qt.rgba(1, 1, 1, 0.4) : Qt.rgba(0, 0, 0, 0.25)
+                                        }
+                                    }
+                                }
+                                Text {
+                                    x: 6
+                                    y: parent.height - height - 4
+                                    text: effect.name(th.modelData)
+                                    color: "white"
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    style: Text.Raised
+                                    styleColor: "black"
+                                }
+                            }
+                            Rectangle { id: thMask; visible: false; anchors.fill: parent; radius: 7; layer.enabled: true }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -628,8 +1074,12 @@ KWinComponents.SceneEffect {
             }
             Connections {
                 target: effect
-                enabled: view.primary
                 function onStepRequested(d) { root.stepProject(d, false); }
+                function onPickRequested(id) {
+                    effect.query = "";
+                    effect.railIndex = Math.max(0, root.projectRows.findIndex(r => r.id === id));
+                    root.pick(id);
+                }
             }
             function handleKey(event) {
                 if (!effect.isOpen) { event.accepted = true; return; }
@@ -1177,10 +1627,21 @@ KWinComponents.SceneEffect {
                                 text: effect.name(effect.selected)
                                 Accessible.name: "New name for " + effect.name(effect.selected)
                                 onVisibleChanged: if (visible) { text = effect.name(effect.selected); forceActiveFocus(); selectAll(); }
-                                Keys.onReturnPressed: event => { effect.rename(effect.selected, text); event.accepted = true; }
-                                Keys.onEnterPressed: event => { effect.rename(effect.selected, text); event.accepted = true; }
+                                function commit() {
+                                    const id = effect.selected, go = id === effect.fresh;
+                                    effect.rename(id, text);
+                                    if (go) effect.switchTo(id);
+                                }
+                                Keys.onReturnPressed: event => { commit(); event.accepted = true; }
+                                Keys.onEnterPressed: event => { commit(); event.accepted = true; }
                             }
-                            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: effect.acc }
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                height: 2
+                                color: effect.acc
+                                width: parent.visible ? parent.width : 0
+                                Behavior on width { enabled: !root.reduced; NumberAnimation { duration: 260; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez } }
+                            }
                         }
                         Rectangle {
                             visible: effect.selected === KWinComponents.Workspace.currentActivity
@@ -1839,12 +2300,15 @@ KWinComponents.SceneEffect {
                         opacity: newHover.hovered ? 0.85 : 0.55
                         HoverHandler { id: newHover }
                         MouseArea {
+                            id: newPress
                             anchors.fill: parent
-                            onClicked: { search.forceActiveFocus(); effect.say("Type a name in the search to create a project"); }
+                            onClicked: effect.createQuick()
                         }
                         Column {
                             id: newCol
                             y: 12
+                            scale: newPress.pressed ? 0.95 : 1
+                            Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutBack } }
                             width: parent.width
                             spacing: 7
                             Rectangle {
@@ -1878,7 +2342,14 @@ KWinComponents.SceneEffect {
                         readonly property real cellW: (width - 8 - (cols - 1) * 2) / cols
                         readonly property real cellH: (cardH - 8 - (rowsN - 1) * 2) / rowsN
                         width: railList.width
-                        height: cardCol.implicitHeight
+                        // A card made with "+" grows in (height pushes the "+" card down).
+                        property real grow: 1
+                        Component.onCompleted: if (pid === effect.growPending) { effect.growPending = ""; if (!root.reduced) growIn.start(); }
+                        NumberAnimation { id: growIn; target: row; property: "grow"; from: 0; to: 1; duration: 340; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                        height: cardCol.implicitHeight * grow
+                        scale: 0.9 + 0.1 * grow
+                        transformOrigin: Item.Top
+                        clip: grow < 1
                         opacity: effect.lit ? (!modelData.create && effect.shown(effect.lit, pid) ? (cur ? 1 : 0.55) : 0.28)
                                : effect.dragWindow ? (hot ? 1 : 0.8)
                                : cur ? 1 : rowHover.hovered ? 0.85 : 0.55
@@ -1913,13 +2384,14 @@ KWinComponents.SceneEffect {
                                 effect.railIndex = row.index;
                                 if (mouse.button === Qt.MiddleButton) { if (!row.modelData.create) effect.askDelete(row.pid); }
                                 else if (row.modelData.create) effect.create(effect.query);
-                                else root.pick(row.pid);
+                                // Go there, on the same desktop slot as now (hover already previews it).
+                                else { root.cutSlide(); effect.selected = row.pid; effect.switchTo(row.pid, KWinComponents.Workspace.currentDesktop); }   // zooms into that slot
                             }
-                            onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton && !row.modelData.create) effect.switchTo(row.pid); }
                         }
 
                         ColumnLayout {
                             id: cardCol
+                            opacity: row.grow
                             width: parent.width
                             spacing: 7
                             transform: Translate { x: row.hot ? 4 : 0; Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } } }

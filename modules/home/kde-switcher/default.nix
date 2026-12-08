@@ -24,6 +24,11 @@
   };
 
   busctl = "${pkgs.systemd}/bin/busctl --user";
+  # 4-finger tap → the board (libinput drops taps over 3 fingers; see board-tap.py).
+  boardTap = pkgs.writers.writePython3Bin "board-tap" {
+    libraries = [pkgs.python3Packages.evdev];
+    flakeIgnore = ["E501"];
+  } (builtins.replaceStrings ["@busctl@"] ["${pkgs.systemd}/bin/busctl"] (builtins.readFile ./board-tap.py));
   # kglobalaccel action ids and Qt key codes (Meta = 0x10000000, Shift = 0x02000000).
   setKeys = component: componentName: action: friendly: keys: ''${busctl} call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcut asai 4 ${component} "${action}" ${componentName} "${friendly}" ${toString (builtins.length keys)} ${lib.concatMapStringsSep " " toString keys}'';
   metaA = 268435521;
@@ -32,6 +37,20 @@
   metaShiftSpace = 301989920;
 in {
   xdg.dataFile."kwin/effects/${id}".source = package;
+
+  systemd.user.services.board-tap = {
+    Unit = {
+      Description = "Project board on a 4-finger touchpad tap";
+      PartOf = ["graphical-session.target"];
+      After = ["graphical-session.target"];
+    };
+    Service = {
+      ExecStart = "${boardTap}/bin/board-tap";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+    Install.WantedBy = ["graphical-session.target"];
+  };
 
   # Enable by key (kwinrc isn't Nix-owned on Kali), unload older versions from the
   # running KWin, load this one. D-Bus calls are best effort (boot, TTY: no session).
