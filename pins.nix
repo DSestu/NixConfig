@@ -53,7 +53,9 @@
     hash = "sha256:0j0ygwfvws3ldzwich8r7qajcdhwl9f95vpv6ywcsb97sjjdkarq";
   };
 
-  # t3code: not held back — pinned so update-deps opens a dedicated
+  # t3code: x86_64 runs upstream's nightly (releases.nix); this pin supplies
+  # the wrapper there and the whole package on aarch64 (nixos-rpi).
+  # Not held back — pinned so update-deps opens a dedicated
   # "📌 pins: t3code X → Y" PR per release instead of burying the bump in
   # the nixpkgs flake PR. Restart t3code-serve after switching; the switch
   # doesn't, and the old server keeps running.
