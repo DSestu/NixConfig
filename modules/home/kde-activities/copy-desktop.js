@@ -9,12 +9,13 @@ const FROM = "@FROM@", TO = "@TO@";
 // so for those read the lastScreen config key (scripting has no property for it).
 // The target must be the current activity: Plasma only binds a containment to
 // screen 0 when the activity is shown, and ignores a lastScreen written earlier.
+function onScreen(d, s) {
+  d.currentConfigGroup = [];
+  return d.screen === s || (d.screen < 0 && Number(d.readConfig("lastScreen", -1)) === s);
+}
 function primary(activity) {
   return desktopsForActivity(activity)
-    .filter(d => {
-      d.currentConfigGroup = [];
-      return d.screen === 0 || (d.screen < 0 && Number(d.readConfig("lastScreen", -1)) === 0);
-    })
+    .filter(d => onScreen(d, 0))
     .sort((a, b) => b.widgets().length - a.widgets().length)[0];
 }
 
@@ -65,5 +66,16 @@ else {
   dst.wallpaperPlugin = src.wallpaperPlugin;
   copyGroup(src, dst, ["Wallpaper"]);
   dst.reloadConfig();
+
+  // Other screens: the wallpaper only, so a project switch doesn't change it.
+  for (let s = 1; s < screenCount; s++) {
+    const from = desktopsForActivity(FROM).filter(d => onScreen(d, s))[0];
+    const to = desktopsForActivity(TO).filter(d => d.screen === s)[0];
+    if (!from || !to) continue;
+    to.wallpaperPlugin = from.wallpaperPlugin;
+    copyGroup(from, to, ["Wallpaper"]);
+    to.currentConfigGroup = [];
+    to.reloadConfig();
+  }
   print("copied " + Object.keys(ids).length);
 }
