@@ -4,26 +4,12 @@ For "document my PRs / my stack": write each PR's description so a reviewer open
 
 ## Diagrams on GitHub
 
-GitHub renders ```` ```mermaid ```` blocks inline, and PNGs would need hosting, so each body carries a small mermaid flowchart styled with the house palette. Keep it to the components of this PR plus the direct neighbours it reads from or writes to (6 nodes max). The full rendered diagrams belong in the Notion doc; link it when one exists.
+Use the rendered PNG impact diagram from step 4 (house skin), never a mermaid block (user correction, 2026-11-30). GitHub has no CLI or API upload for images in PR descriptions: their `https://github.com/user-attachments/assets/<id>` URLs are created only by drag-and-drop in the browser.
 
-```mermaid
-flowchart LR
-  classDef new fill:#ffffff,stroke:#2a3540,color:#2a3540
-  classDef changed fill:#e6efe5,stroke:#2a8013,stroke-width:2px,color:#2a3540
-  classDef existing fill:#f7f9fa,stroke:#c9d0d6,stroke-dasharray:4 3,color:#52667a
-  classDef external fill:#eef1f3,stroke:#a8afb4,color:#52667a
-
-  crm["Partner CRM eu"]:::external
-  loader["NEW · partner loader<br/>loader.py · loader.conf"]:::new
-  op["CHANGED · IngestOperator<br/>schema / connection per flow"]:::changed
-  tbl["NEW · partner.crm_contacts<br/>PK region, id · V42"]:::new
-  others["EXISTING · other load DAGs<br/>same defaults"]:::existing
-
-  crm -->|read| loader --> op -->|upsert| tbl
-  others -.->|also calls| op
-```
-
-Rules: status word first in each label (NEW, CHANGED, EXISTING, DELETED), real identifiers on the second line, `changed` class only on shared code that other callers use (the same accent rule as the impact diagram). Labels in quotes; `<br/>` for the second line; no parentheses outside quotes (mermaid parses them as shapes).
+1. Draw the impact diagram as usual. One stack-level PNG can serve every PR, since it carries PR numbers on its nodes.
+2. Under `### Impact`, write the placeholder `<!-- impact diagram: drag <png path> here -->`.
+3. After posting, ask the user to edit one PR in the browser and drag the PNG onto the placeholder.
+4. Read that PR's body back (`gh pr view <n> --json body --jq .body`), take its `<img … src="https://github.com/user-attachments/assets/…">` tag, and put it in the other PRs' bodies with `gh pr edit`.
 
 ## Body template
 
@@ -35,7 +21,7 @@ Rules: status word first in each label (NEW, CHANGED, EXISTING, DELETED), real i
 - ...
 
 ### Impact
-<mermaid block>
+<!-- impact diagram: drag <png path> here -->
 
 ### Review focus
 - <shared code whose other callers must keep working, with how they're protected (defaults, flags)>
@@ -57,4 +43,4 @@ Drop "Stack" for a single PR and "Review focus" bullets that would be empty. Sam
 1. Write every body to `<out-dir>/pr-<n>-body.md`.
 2. Show the user the bodies (or the first one plus a list) and ask before posting: editing PR descriptions is visible to the whole team.
 3. Post with `gh pr edit <n> --body-file <out-dir>/pr-<n>-body.md`.
-4. Check one rendered: `gh pr view <n> --json body --jq .body | head`. If mermaid failed to parse on GitHub, the block shows as an error box; fix quoting and re-post.
+4. Check one posted body: `gh pr view <n> --json body --jq .body | head`. Then ask the user to drag the PNG in (see Diagrams on GitHub) and copy its image tag to the other PRs.

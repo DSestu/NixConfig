@@ -1,6 +1,6 @@
 ---
 name: sestu-pr-stack-rfc
-description: Turn a set or stack of GitHub PRs into a house RFC-style design document (Problem, Key considerations, Solution, Impact, Plan with PR links) with rendered diagrams in a consistent brand palette that show the code and DB impact, the data flow, and the schema changes. Publishes to Notion (rewriting a ticket or creating an RFC page, with PNG diagrams uploaded), to local markdown, or as GitHub PR descriptions with a styled mermaid impact diagram and the stack position on every PR. Use this whenever the user wants to document, explain, or write up PRs, a PR stack, a gh-stack, or a branch for reviewers, a Notion ticket, or the PR descriptions themselves, wants "a diagram of what my PRs change", wants a ticket description rewritten from its PRs, or mentions an RFC for work that is already coded, even if they don't say "RFC" or "skill".
+description: Turn a set or stack of GitHub PRs into a house RFC-style design document (Problem, Key considerations, Solution, Impact, Plan with PR links) with rendered diagrams in a consistent brand palette that show the code and DB impact, the data flow, and the schema changes. Publishes to Notion (rewriting a ticket or creating an RFC page, with PNG diagrams uploaded), to local markdown, or as GitHub PR descriptions with the rendered PNG impact diagram and the stack position on every PR. Use this whenever the user wants to document, explain, or write up PRs, a PR stack, a gh-stack, or a branch for reviewers, a Notion ticket, or the PR descriptions themselves, wants "a diagram of what my PRs change", wants a ticket description rewritten from its PRs, or mentions an RFC for work that is already coded, even if they don't say "RFC" or "skill".
 ---
 
 # PR stack → RFC document
@@ -37,7 +37,7 @@ If a Notion page was given, fetch it too and keep the facts it holds that the co
 
 Ask each time, with one multi-select question offering: (a) rewrite an existing Notion page (which one), (b) create a page in the team's RFC database (find it with `notion-search` for "RFC" and fetch it for its `collection://` URL and properties; status DRAFT), (c) a local folder only, (d) the GitHub PR descriptions. (d) combines with any of the others. If the user's request already says where ("document my PRs" means (d)), don't ask. Rewriting a page replaces its content, so name the page in the question.
 
-For (d) only, skip steps 4 and 5 and follow `references/pr-body.md`: one body per PR with its own mermaid impact diagram, review focus and stack position. The user normally keeps PRs title-only; this mode is the exception they asked for, so write bodies only when (d) is chosen.
+For (d) only, skip step 5 (still draw the impact PNG in step 4) and follow `references/pr-body.md`: one body per PR with the PNG impact diagram (dragged in by the user; never mermaid), review focus and stack position. The user normally keeps PRs title-only; this mode is the exception they asked for, so write bodies only when (d) is chosen.
 
 ### 3. Plan the diagrams
 
@@ -88,6 +88,6 @@ Tell the user where the document is (link or path), which diagrams were made wit
 - `scripts/notion_upload.py`: sends a file to the URL returned by `notion-create-file-upload`.
 - `references/rfc-style.md`: the RFC skeleton, voice and Notion markup.
 - `references/house-skin.md`: palette, fonts, change-status node styles.
-- `references/pr-body.md`: PR description template, house mermaid styles, posting with `gh pr edit`.
+- `references/pr-body.md`: PR description template, PNG diagram placed by browser drag-and-drop, posting with `gh pr edit`.
 - `references/diagram-recipes.md`: how to build the impact, data-flow and schema diagrams.
 - `assets/example-impact.html`, `assets/example-data-flow.html`: reference diagrams for a fictional partner-CRM stack.
