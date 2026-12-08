@@ -6,7 +6,11 @@
 }: let
   inherit (import ../_schema-detect.nix {inherit options;}) isHM isNixOS;
   commonPackages = with pkgs; [
-    google-chrome
+    # A tab in another (hidden) activity is backgrounded and throttled, and its
+    # picture-in-picture video with it.
+    (google-chrome.override {
+      commandLineArgs = ["--disable-backgrounding-occluded-windows" "--disable-renderer-backgrounding"];
+    })
     brave
     zen-browser
     remmina

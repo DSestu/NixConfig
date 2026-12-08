@@ -86,6 +86,35 @@ in {
     fi
   '';
 
+  # Plasma slides each screen's desktop sideways on every activity switch (no setting);
+  # a secondary screen's new desktop is often unpainted, so black slides in. A user copy
+  # of the system shell package wins over it, rebuilt each switch with only that slide
+  # removed. Patch line gone (Plasma changed it): drop the copy, fall back to the system one.
+  home.activation.noDesktopSwitchSlide = lib.hm.dag.entryAfter ["writeBoundary"] ''
+    src=/usr/share/plasma/shells/org.kde.plasma.desktop
+    dest="$HOME/.local/share/plasma/shells/org.kde.plasma.desktop"
+    if [ -d "$src" ]; then
+      tmp=$(mktemp -d)
+      cp -r --no-preserve=mode,ownership "$src" "$tmp/shell"
+      f="$tmp/shell/contents/views/Desktop.qml"
+      old='if (internal.oldContainment !== null && internal.oldContainment !== containment) {'
+      if grep -qF "$old" "$f"; then
+        ${pkgs.gnused}/bin/sed -i "s|$old|if (false) { // no slide (NixConfig kde-activities)|" "$f"
+        if ! ${pkgs.diffutils}/bin/diff -rq "$tmp/shell" "$dest" >/dev/null 2>&1; then
+          run rm -rf "$dest"
+          run mkdir -p "$(dirname "$dest")"
+          run cp -r "$tmp/shell" "$dest"
+          run ${pkgs.systemd}/bin/systemctl --user try-restart plasma-plasmashell.service || true
+        fi
+      elif [ -d "$dest" ]; then
+        echo "kde-activities: Plasma's Desktop.qml changed, desktop switch slide is back" >&2
+        run rm -rf "$dest"
+        run ${pkgs.systemd}/bin/systemctl --user try-restart plasma-plasmashell.service || true
+      fi
+      rm -rf "$tmp"
+    fi
+  '';
+
   # Kali's panel isn't Nix-owned: add the two instances once, live, then leave the
   # panel alone (a marker file), so removing them by hand sticks. Best effort: no
   # running plasmashell (boot, TTY) means nothing to add to yet; the next switch retries.
