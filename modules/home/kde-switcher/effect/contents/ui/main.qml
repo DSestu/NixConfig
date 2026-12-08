@@ -1,9 +1,11 @@
 // Project board: one full-screen view of every project (Plasma activity).
-// Left: projects (search, create, rename, delete). Middle: the selected
-// project's desktops with live window thumbnails. Right: the selected window and
-// the projects it shows in. Dragging a window over projects adds each one.
+// Left: a rail of project cards (each a mini 3x3 of its desktops). Right: the
+// selected project's desktops with live window thumbnails. Dragging a window
+// over project cards adds each one.
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
+import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import org.kde.kwin as KWinComponents
 import org.kde.plasma.components as PC3
@@ -15,6 +17,8 @@ KWinComponents.SceneEffect {
     readonly property string copyScript: ""
 
     property var names: ({})              // activity id -> name
+    property var wallSrcs: ({})         // activity id -> blurred wallpaper texture (made by the board)
+    property var wallpapers: ({})         // activity id -> wallpaper image URL (primary screen); absent = unknown, fall back to the live desktop
     property string selected: ""          // project shown in the grid
     property var selectedWindow: null
     property string query: ""
@@ -24,19 +28,97 @@ KWinComponents.SceneEffect {
     property string deleteDest: ""        // project id, or "close"
     property string previousActivity: ""
     property string lastActivity: KWinComponents.Workspace.currentActivity
+    // KWin shows a window on activities x desktops (no per-activity desktops), so the
+    // board keeps { window id: { activity: [desktop ids] } } and re-applies it on switch.
+    property var placement: ({})
+    // The binding above may already hold the new id when the change signal fires; pin it.
+    Component.onCompleted: { lastActivity = KWinComponents.Workspace.currentActivity; refreshWallpapers(); }
     property string boardScreen: ""
+    property var hoverDesk: null   // desktop cell under the pointer (4-finger-down zooms into it)
     property var undoStack: []
     property string notice: ""
-    property bool windowFocus: false      // keyboard in the window panel
 
-    // Drag state (thumbnail onto the project rail).
+    // Zoom, as KWin's Grid View does it: one value drives the board between
+    // the real desktop (0) and the board (1); opening and closing animate it.
+    property real gridVal: 0
+    // gridVal minus the 0.002 render kick: geometry must sit exactly on the real desktop at the start.
+    readonly property real geoVal: Math.max(0, (gridVal - 0.002) / 0.998)
+    readonly property bool zooming: zoomAnim.running
+    property bool isOpen: false           // open, or opening (not closing)
+    property var focusDesktop: null       // the desktop zoomed out of / into
+    property bool zoomOn: false           // zoom (grid shows that desktop) or just fade
+    property rect boardScreenGeo
+    NumberAnimation {
+        id: zoomAnim
+        target: effect
+        property: "gridVal"
+        duration: Kirigami.Units.longDuration * 1.5   // ~300 ms, follows the animation speed setting
+        easing.type: Easing.OutCubic
+        onFinished: if (!effect.isOpen) effect.visible = false
+    }
+    function animateTo(v) {
+        zoomAnim.stop();
+        zoomAnim.from = gridVal;
+        zoomAnim.to = v;
+        zoomAnim.start();
+    }
+
+    // Drag state. Nothing is written to KWin until the drop.
+    property var hoveredWindow: null      // window under the pointer (never while dragging)
+    property var focusedWindow: null      // window picked with Tab
+    property var focusDesk: null          // the desktop it was picked on
+    property var selDesk: null            // desktop picked with the arrows
+    property bool deskNav: false          // selDesk is shown and Enter goes there
+    // The window the board highlights: hover wins over keyboard focus.
+    readonly property var lit: hoveredWindow ? hoveredWindow : focusedWindow
+    // Gaps between tiles report "no window" for a few frames; clearing late keeps the dimming from blinking.
+    function hoverTo(w) { if (w) { hoverClear.stop(); if (hoveredWindow !== w) hoveredWindow = w; } else if (hoveredWindow) hoverClear.restart(); }
+    Timer { id: hoverClear; interval: 160; onTriggered: effect.hoveredWindow = null }
+    onSelectedChanged: focusedWindow = null
+    property var wasOn: ({})              // window id -> desktop it was on before "all desktops"
     property var dragWindow: null
-    property var picked: []               // projects swept over (added)
-    property string hoverRow: ""
-    property point dragPos
-    property bool overTray: false
-    property bool dragAlt: false
+    property string dragFrom: ""          // project the drag started in
+    property var dragMap0: ({})           // { project: [desktop ids] } of the window at drag start
+    property var dragDs: []               // desktops swept with Ctrl in the starting project
+    property bool dragCtrl: false
+    property string hotP: ""              // project card under the pointer
+    property string hotD: ""              // desktop id under the pointer
+    property string springP: ""           // card being held (450 ms opens it)
 
+    // The approved mockup's palette, literal (not theme colours).
+    readonly property color acc: "#5fa8e8"
+    readonly property color accSoft: Qt.rgba(95 / 255, 168 / 255, 232 / 255, 0.22)
+    readonly property color ink: "#eef1f6"
+    readonly property color mute: Qt.rgba(238 / 255, 241 / 255, 246 / 255, 0.64)
+    readonly property color faint: Qt.rgba(238 / 255, 241 / 255, 246 / 255, 0.4)
+    readonly property color line: Qt.rgba(1, 1, 1, 0.08)
+    readonly property var palette: ["#c497e0", "#e0a458", "#5fa8e8", "#9ccf8a", "#7fd1c7"]
+    // Per-project colour: the mockup palette in activity order, cycling.
+    function accent(id) {
+        const i = KWinComponents.Workspace.activities.indexOf(String(id));
+        return palette[(i < 0 ? 0 : i) % palette.length];
+    }
+    // Windows shown on desktop `did` of project `pid` (what a desktop cell draws).
+    function deskWindows(pid, did) {
+        return Array.from(KWinComponents.Workspace.windows).filter(w => (w.normalWindow || w.dialog) && !w.skipTaskbar && desksIn(w, pid).indexOf(did) !== -1);
+    }
+    function layoutRects(ws, W, H, pv, ph, gp) {
+        const n = ws.length, out = [];
+        if (!n || W <= 0 || H <= 0) return out;
+        const cw = W * (1 - 2 * ph), ch = H - 2 * W * pv, gap = cw * gp;
+        const ar = ws.map(w => Math.max(0.2, w.width / Math.max(1, w.height)));
+        // Never taller than ch: shrink the width with it, so a tile keeps its window's aspect.
+        let wd = ar.map(a => Math.min(n === 1 ? cw : cw * 0.94 / n, ch * a));
+        let tot = wd.reduce((x, y) => x + y, 0) + gap * (n - 1);
+        if (tot > cw) { const k = (cw - gap * (n - 1)) / (tot - gap * (n - 1)); wd = wd.map(v => v * k); tot = cw; }
+        let x = (W - tot) / 2;
+        for (let i = 0; i < n; i++) {
+            const h = Math.min(ch, wd[i] / ar[i]);
+            out.push({ x: x, y: (H - h) / 2, w: wd[i], h: h });
+            x += wd[i] + gap;
+        }
+        return out;
+    }
     function name(id) { return names[id] !== undefined ? names[id] : "…"; }
     function shown(w, id) { return w.activities.length === 0 || w.activities.indexOf(id) !== -1; }
     function boardWindow(w) { return w && w.normalWindow && !w.skipTaskbar; }
@@ -54,23 +136,54 @@ KWinComponents.SceneEffect {
     }
 
     function open(withWindow) {
+        hoverDesk = null;
         refreshNames();
+        refreshWallpapers();
         query = "";
         renaming = "";
         deleting = "";
         notice = "";
         undoStack = [];
         selected = KWinComponents.Workspace.currentActivity;
+        // Desktops moved with normal KDE tools since the last switch.
+        const cur = selected, pl = Object.assign({}, placement);
+        for (const w of Array.from(KWinComponents.Workspace.windows)) {
+            const k = String(w.internalId);
+            if (pl[k] && pl[k][cur] && shown(w, cur)) pl[k] = Object.assign({}, pl[k], { [cur]: deskIds(w) });
+        }
+        placement = pl;
         const w = KWinComponents.Workspace.activeWindow;
+        focusedWindow = null;
+        deskNav = false;
+        selDesk = KWinComponents.Workspace.currentDesktop;
         selectedWindow = withWindow && boardWindow(w) ? w : null;
-        windowFocus = selectedWindow !== null;
         railIndex = Math.max(0, KWinComponents.Workspace.activities.indexOf(selected));
-        boardScreen = KWinComponents.Workspace.activeScreen ? KWinComponents.Workspace.activeScreen.name : "";
+        const screen = KWinComponents.Workspace.activeScreen;
+        boardScreen = screen ? screen.name : "";
+        boardScreenGeo = screen ? screen.geometry : Qt.rect(0, 0, 0, 0);
+        focusDesktop = KWinComponents.Workspace.currentDesktop;
+        zoomOn = true;
+        isOpen = true;
+        gridVal = 0;
         visible = true;
+        // Building the board takes a long first frame; start the zoom after it so it isn't eaten.
+        gridVal = 0.002;        // non-zero opacity so the first render of everything happens before the zoom
+        openKick.running = true;
     }
+    FrameAnimation {
+        id: openKick
+        onTriggered: { running = false; if (effect.isOpen) effect.animateTo(1); }
+    }
+    // Zooms back into the current desktop when the grid shows it, else fades.
     function close() {
+        clickTimer.stop();
         cancelDrag();
-        visible = false;
+        hoveredWindow = null;
+        focusedWindow = null;
+        isOpen = false;
+        focusDesktop = KWinComponents.Workspace.currentDesktop;
+        zoomOn = selected === KWinComponents.Workspace.currentActivity;
+        animateTo(0);
     }
 
     // ActivityManager over D-Bus (the same calls `kde-projects` makes).
@@ -84,20 +197,44 @@ KWinComponents.SceneEffect {
     function am(method, args, done) {
         call("org.kde.ActivityManager", "/ActivityManager/Activities", "org.kde.ActivityManager.Activities", method, args, done);
     }
+    // Plasma scripting has no activity property on a desktop, so ask per activity (the same path copy-desktop.js uses).
+    // shortcut: only a plain image wallpaper is used; slideshows, packages and the default one fall back to the live desktop.
+    readonly property string wallpaperScript: "activities().forEach(a => desktopsForActivity(a).forEach(d => { d.currentConfigGroup = []; const s = d.screen < 0 ? Number(d.readConfig('lastScreen', -1)) : d.screen; if (s !== 0 || d.wallpaperPlugin !== 'org.kde.image') return; d.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General']; print(a + ' ' + d.readConfig('Image') + '\\n'); }));"
+    function refreshWallpapers() {
+        call("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", [wallpaperScript], r => {
+            const m = {};
+            for (const l of String(r[0]).split("\n")) {
+                const i = l.indexOf(" "), u = l.slice(i + 1);
+                if (i > 0 && /^file:\/\/.*\.(jpe?g|png|webp|bmp)$/i.test(u)) m[l.slice(0, i)] = u;
+            }
+            wallpapers = m;
+        });
+    }
     function refreshNames() {
         for (const id of KWinComponents.Workspace.activities)
             am("ActivityName", [id], r => { const n = Object.assign({}, names); n[id] = r[0]; names = n; });
     }
 
     function say(text) { notice = text; noticeTimer.restart(); }
+    // A single click on the grid waits for a possible double click, then switches.
+    Timer {
+        id: clickTimer
+        property var desk: null
+        property var win: null
+        interval: 250
+        onTriggered: effect.switchTo(effect.selected, desk, win)
+    }
     Timer { id: noticeTimer; interval: 6000; onTriggered: effect.notice = "" }
 
     // --- Project actions ---------------------------------------------------
+    // Switch first, then close: the zoom lands on the desktop you picked.
     function switchTo(id, desktop, window) {
-        close();
+        applyPlacement(id, true);   // those windows are hidden now: no flash
         KWinComponents.Workspace.currentActivity = id;
         if (desktop) KWinComponents.Workspace.currentDesktop = desktop;
         if (window) KWinComponents.Workspace.activeWindow = window;
+        close();
+        zoomOn = selected === id;
     }
     function create(label) {
         const n = label.trim();
@@ -170,31 +307,88 @@ KWinComponents.SceneEffect {
     }
 
     // --- Window actions (all undoable) ------------------------------------
+    function deskIds(w) { return Array.from(w.desktops, d => d.id); }
+    function desksIn(w, p) {
+        if (!shown(w, p)) return [];
+        const m = placement[String(w.internalId)], ids = m && m[p] ? m[p] : deskIds(w);
+        return ids.length ? ids : Array.from(KWinComponents.Workspace.desktops, d => d.id);
+    }
+    function projectsOf(w) { return Array.from(w.activities.length ? w.activities : KWinComponents.Workspace.activities); }
+    function mapOf(w) { const m = {}; for (const p of projectsOf(w)) m[p] = desksIn(w, p); return m; }
+    function linked(w) { const ps = projectsOf(w); return ps.length > 1 || ps.some(p => desksIn(w, p).length > 1); }
+    // True while a window is hovered and it is not on desktop `did` of project p.
+    function lacks(p, did) { return lit !== null && desksIn(lit, p).indexOf(did) === -1; }
+    function applyPlacement(id, onlyHidden) {
+        for (const w of Array.from(KWinComponents.Workspace.windows)) {
+            const ids = (placement[String(w.internalId)] || {})[id];
+            if (ids && !(onlyHidden && shown(w, KWinComponents.Workspace.currentActivity)))
+                w.desktops = Array.from(KWinComponents.Workspace.desktops).filter(d => ids.indexOf(d.id) !== -1);
+        }
+    }
+    // map: { activity: [desktop ids] }. An entry only exists while the desktops differ.
+    function setPlacement(w, map) {
+        const acts = Object.keys(map), key = String(w.internalId), p = Object.assign({}, placement);
+        const ids = map[KWinComponents.Workspace.currentActivity] || map[acts[0]];
+        const same = acts.every(a => map[a].slice().sort().join() === map[acts[0]].slice().sort().join());
+        w.activities = acts;
+        w.desktops = Array.from(KWinComponents.Workspace.desktops).filter(d => ids.indexOf(d.id) !== -1);
+        if (same) delete p[key]; else p[key] = map;
+        placement = p;
+    }
     function setActivities(w, list, text) {
         remember(w);
-        w.activities = list;
+        const old = placement[String(w.internalId)] || {}, cur = deskIds(w), m = {};
+        for (const a of list.length ? list : KWinComponents.Workspace.activities) m[a] = old[a] || cur;   // new projects get its current desktops
+        setPlacement(w, m);
         say(text);
     }
     function remember(w) {
-        undoStack = undoStack.concat([{ window: w, activities: Array.from(w.activities), desktops: Array.from(w.desktops) }]);
+        const m = placement[String(w.internalId)];
+        undoStack = undoStack.concat([{ window: w, activities: Array.from(w.activities), desktops: Array.from(w.desktops), placement: m ? Object.assign({}, m) : null }]);
+    }
+    // Middle click: drop this desktop, else this project, else close.
+    function removeHere(w, p, desk) {
+        hoveredWindow = null;
+        focusedWindow = null;
+        const ds = desksIn(w, p), m = mapOf(w);
+        if (ds.length > 1) {
+            remember(w);
+            m[p] = ds.filter(x => x !== desk.id);
+            setPlacement(w, m);
+            say(w.caption + " removed from " + desk.name + " in " + name(p));
+        } else if (Object.keys(m).length > 1) {
+            remember(w);
+            delete m[p];
+            setPlacement(w, m);
+            say(w.caption + " removed from " + name(p) + " · still in " + Object.keys(m).map(name).join(", "));
+        } else closeWin(w);
+    }
+    // No undo: a closed window can't come back (undo() reports it as closed).
+    function closeWin(w) {
+        hoveredWindow = null;
+        focusedWindow = null;
+        const label = w.caption;
+        w.closeWindow();
+        say("Closed " + label);
+    }
+    // Double click: every desktop of this project; again: back to where it was.
+    function toggleAllDesktops(w, p, desk) {
+        hoveredWindow = null;
+        remember(w);
+        const all = Array.from(KWinComponents.Workspace.desktops, d => d.id), ds = desksIn(w, p), m = mapOf(w), key = String(w.internalId);
+        if (ds.length === all.length) {
+            const back = all.indexOf(wasOn[key]) !== -1 ? wasOn[key] : desk.id;
+            m[p] = [back];
+            say(w.caption + " back on one desktop in " + name(p));
+        } else {
+            wasOn[key] = ds.length === 1 ? ds[0] : desk.id;
+            m[p] = all;
+            say(w.caption + " now on all desktops in " + name(p));
+        }
+        setPlacement(w, m);
     }
     function projectList(w) {
         return w.activities.length === 0 ? "every project" : w.activities.map(name).join(", ");
-    }
-    function toggleIn(w, id) {
-        if (!id) return;
-        if (w.activities.length === 0) {
-            setActivities(w, KWinComponents.Workspace.activities.filter(a => a !== id), w.caption + " left " + name(id));
-            return;
-        }
-        const has = w.activities.indexOf(id) !== -1;
-        if (has && w.activities.length === 1) { say("A window stays in at least one project"); return; }
-        const list = has ? w.activities.filter(a => a !== id) : w.activities.concat([id]);
-        setActivities(w, list, w.caption + (has ? " left " : " now also in ") + name(id));
-    }
-    function toggleEverywhere(w) {
-        const every = w.activities.length === 0;
-        setActivities(w, every ? [KWinComponents.Workspace.currentActivity] : [], w.caption + (every ? ": this project only" : ": every project"));
     }
     function undo() {
         if (!undoStack.length) { say("Nothing to undo"); return; }
@@ -202,58 +396,43 @@ KWinComponents.SceneEffect {
         undoStack = undoStack.slice(0, -1);
         if (Array.from(KWinComponents.Workspace.windows).indexOf(last.window) === -1) { say("That window is closed"); return; }
         last.window.activities = last.activities;
-        if (last.desktops.length) last.window.desktops = last.desktops;
+        last.window.desktops = last.desktops;   // empty = all desktops
+        const p = Object.assign({}, placement), key = String(last.window.internalId);
+        if (last.placement) p[key] = Object.assign({}, last.placement); else delete p[key];
+        placement = p;
         say("Undone · " + last.window.caption + " back in " + projectList(last.window));
     }
 
     // --- Drag --------------------------------------------------------------
-    function startDrag(w, pos) {
-        dragWindow = w;
-        selectedWindow = w;
-        picked = [];
-        hoverRow = "";
-        dragPos = pos;
-        overTray = false;
-    }
-    // Sweep: entering a project row adds it; entering it again removes it.
-    function hover(id) {
-        // Gaps between rows ("") don't count as leaving one, so jitter can't un-add it.
-        if (!id || id === hoverRow) return;
-        hoverRow = id;
-        if (!dragWindow || dragWindow.activities.indexOf(id) !== -1 && !dragAlt) return;
-        picked = picked.indexOf(id) !== -1 ? picked.filter(p => p !== id) : picked.concat([id]);
-    }
-    function drop(alt) {
-        const w = dragWindow;
-        const list = picked;
-        cancelDrag();
-        if (!w || !list.length) return;
-        // Add, never drop what the window is in; Alt moves instead.
-        const base = w.activities.length === 0 ? [] : w.activities;
-        const next = alt ? list : Array.from(new Set(base.concat(list)));
-        if (!alt && base.length === 0) { say(w.caption + " is already in every project"); return; }
-        setActivities(w, next, w.caption + " now shows in " + next.map(name).join(", "));
-    }
-    function dropOnDesktop(desktop) {
-        const w = dragWindow;
-        cancelDrag();
-        if (!w) return;
-        remember(w);
-        if (!shown(w, selected)) w.activities = w.activities.concat([selected]);
-        w.desktops = [desktop];
-        say(w.caption + " now on " + desktop.name + " in " + name(selected));
-    }
+    // The gesture itself (hit-testing, ghost, landing) lives in the board; see root.drag*.
     function cancelDrag() {
         dragWindow = null;
-        picked = [];
-        hoverRow = "";
-        overTray = false;
+        dragCtrl = false;
+        hotP = "";
+        hotD = "";
+        springP = "";
+    }
+
+    // On a switch: save desktops moved with normal KDE tools, show the new project's,
+    // drop closed windows. Never writes `activities` here (would re-trigger the switch).
+    function syncPlacement(id) {
+        const live = {}, p = {};
+        for (const w of Array.from(KWinComponents.Workspace.windows)) live[String(w.internalId)] = w;
+        for (const k in placement) {
+            const w = live[k];
+            if (!w) continue;
+            if (placement[k][lastActivity] && shown(w, lastActivity)) placement[k][lastActivity] = deskIds(w);
+            p[k] = placement[k];
+        }
+        placement = p;
+        applyPlacement(id, false);
     }
 
     Connections {
         target: KWinComponents.Workspace
         function onCurrentActivityChanged(id) {
             effect.previousActivity = effect.lastActivity;
+            effect.syncPlacement(id);
             effect.lastActivity = id;
         }
         function onActivitiesChanged() { effect.refreshNames(); }
@@ -263,13 +442,40 @@ KWinComponents.SceneEffect {
         name: "Project Board"
         text: "Project board: switch, create, organize projects"
         sequence: "Meta+Space"
-        onActivated: effect.visible ? effect.close() : effect.open(false)
+        onActivated: effect.isOpen ? effect.close() : effect.open(false)
     }
+    // Touchpad: 4 fingers up opens the board, 4 down zooms back into the current desktop;
+    // 3 fingers up/down while open: one project per swipe (natural scrolling: up = next).
+    // They act mid-swipe: KWin only fires `activated` after a long stroke (progress 1).
+    signal stepRequested(int d)
+    function swipeOpen() { if (!effect.isOpen) effect.open(false); }
+    // Zooms into the desktop under the pointer (in the shown project), else back where we were.
+    function swipeClose() {
+        if (!effect.isOpen) return;
+        if (effect.hoverDesk) { effect.switchTo(effect.selected, effect.hoverDesk); return; }
+        effect.selected = KWinComponents.Workspace.currentActivity;
+        effect.close();
+    }
+    function swipeStep(d) { if (effect.isOpen && !effect.dragWindow && !effect.deleting) effect.stepRequested(d); }
+    component Swipe: KWinComponents.SwipeGestureHandler {
+        id: sw
+        property int fired: 0              // thresholds passed in this swipe
+        property var thresholds: [0.15]    // progress points that act once each
+        signal act()
+        deviceType: KWinComponents.SwipeGestureHandler.Device.Touchpad
+        onProgressChanged: { while (fired < thresholds.length && progress >= thresholds[fired]) { fired++; act(); } }
+        onActivated: { if (fired === 0) act(); fired = 0; }
+        onCancelled: fired = 0
+    }
+    Swipe { direction: KWinComponents.SwipeGestureHandler.Direction.Up; fingerCount: 4; onAct: effect.swipeOpen() }
+    Swipe { direction: KWinComponents.SwipeGestureHandler.Direction.Down; fingerCount: 4; onAct: effect.swipeClose() }
+    Swipe { direction: KWinComponents.SwipeGestureHandler.Direction.Up; fingerCount: 3; onAct: effect.swipeStep(1) }
+    Swipe { direction: KWinComponents.SwipeGestureHandler.Direction.Down; fingerCount: 3; onAct: effect.swipeStep(-1) }
     KWinComponents.ShortcutHandler {
         name: "Project Board Window"
         text: "Project board with the focused window selected"
         sequence: "Meta+Shift+Space"
-        onActivated: effect.visible ? effect.close() : effect.open(true)
+        onActivated: effect.isOpen ? effect.close() : effect.open(true)
     }
 
     delegate: FocusScope {
@@ -279,13 +485,39 @@ KWinComponents.SceneEffect {
         Kirigami.Theme.colorSet: Kirigami.Theme.View
         Kirigami.Theme.inherit: false
 
-        Rectangle {
+        Item {
             anchors.fill: parent
-            color: Qt.alpha(Kirigami.Theme.backgroundColor, 0.96)
+            opacity: effect.gridVal
+            readonly property bool wp: view.primary && effect.wallpapers[KWinComponents.Workspace.currentActivity] !== undefined
+            ShaderEffect { anchors.fill: parent; visible: parent.wp; property variant source: effect.wallSrcs[KWinComponents.Workspace.currentActivity] || null }
+            Loader {
+                id: backdropL
+                active: !parent.wp
+                anchors.fill: parent
+                visible: false
+                sourceComponent: KWinComponents.DesktopBackground {
+                    id: backdropSrc
+                    activity: KWinComponents.Workspace.currentActivity
+                    desktop: KWinComponents.Workspace.currentDesktop
+                    outputName: KWinComponents.SceneView.screen.name
+                }
+            }
+            MultiEffect {
+                id: backdropBlur
+                source: backdropL.item
+                anchors.fill: parent
+                visible: !parent.wp && effect.gridVal > 0.04   // the blur is the priciest part of the first frame; it is invisible at ~0 opacity
+                blurEnabled: true
+                blur: 0.7
+                blurMax: 48
+                scale: 1.04
+            }
+            Rectangle { anchors.fill: parent; color: Qt.rgba(0, 0, 0, 0.55) }
         }
         // A click outside the panels closes the board.
         MouseArea {
             anchors.fill: parent
+            enabled: effect.isOpen
             onClicked: effect.close()
         }
         Loader {
@@ -305,40 +537,139 @@ KWinComponents.SceneEffect {
             readonly property var screenGeo: KWinComponents.Workspace.virtualScreenGeometry
             readonly property var projectRows: { effect.names; effect.query; KWinComponents.Workspace.activities; return effect.rows(); }
             readonly property real gap: Kirigami.Units.gridUnit
+            // The first frame builds only the focus cell. One step per frame after it: the other cells'
+            // window thumbnails (nearest the focus first, up to 4 steps a cell), then the rail's mini desktops.
+            readonly property int nd: KWinComponents.Workspace.desktops.length
+            readonly property int cellSteps: nd * 4
+            property int stage: 0
+            // One blurred texture per project, made from its wallpaper image (the live desktop with its widgets is far costlier
+            // and the blur hides them anyway); every cell and rail mini of that project shows the same texture.
+            Repeater {
+                model: KWinComponents.Workspace.activities
+                onItemAdded: (i, it) => { const m = Object.assign({}, effect.wallSrcs); m[it.act] = it.master; effect.wallSrcs = m; }
+                delegate: Item {
+                    id: wall
+                    required property string modelData
+                    readonly property string act: modelData
+                    readonly property var master: wallTex
+                    visible: false
+                    width: 320
+                    height: Math.round(width * root.screenGeo.height / Math.max(1, root.screenGeo.width))
+                    Image {
+                        id: wallImg
+                        anchors.fill: parent
+                        visible: false
+                        source: effect.wallpapers[wall.act] || ""
+                        sourceSize.width: 320
+                        fillMode: Image.PreserveAspectCrop   // background-size: cover
+                        asynchronous: true
+                        cache: true
+                        onStatusChanged: if (status === Image.Ready) { wallTex.live = true; wallSettle.restart(); }
+                    }
+                    MultiEffect { id: wallBlur; anchors.fill: parent; source: wallImg; blurEnabled: true; blur: 1.0; blurMax: 32 }
+                    ShaderEffectSource { id: wallTex; sourceItem: wallBlur; live: true }
+                    Timer { id: wallSettle; interval: 150; onTriggered: wallTex.live = false }   // static once the image has been drawn
+                }
+            }
+            FrameAnimation { running: root.stage < root.cellSteps + root.nd * root.projectRows.length; onTriggered: root.stage++ }
+            function cellRank(d) {
+                const ds = Array.from(KWinComponents.Workspace.desktops), cols = Math.max(1, KWinComponents.Workspace.desktopGridWidth);
+                const f = Math.max(0, ds.indexOf(effect.focusDesktop));
+                const key = i => Math.max(Math.abs(Math.floor(i / cols) - Math.floor(f / cols)), Math.abs(i % cols - f % cols)) * 100 + i;
+                const k = key(ds.indexOf(d));
+                return ds.reduce((n, _, j) => n + (key(j) < k ? 1 : 0), 0);
+            }
+
+            // The focus desktop's cell, in grid coordinates (cells are laid out by
+            // the grid, so x/y are untransformed).
+            function focusRect() {
+                for (let i = 0; i < grid.children.length; i++) {
+                    const c = grid.children[i];
+                    if (c.modelData === effect.focusDesktop && c.miniItem)
+                        return Qt.rect(c.x + c.miniItem.x, c.y + c.miniItem.y, c.miniItem.width, c.miniItem.height);
+                }
+                return null;
+            }
+            // Scale + offset that put the focus cell over the real screen at
+            // gridVal 0 and leave the grid in place at 1 (the cell's rect is
+            // interpolated, so it travels in a straight line).
+            readonly property var zoom: {
+                const g = effect.geoVal;
+                const r = effect.zoomOn && g < 1 ? focusRect() : null;
+                if (!r || r.width <= 0 || r.height <= 0) return { sx: 1, sy: 1, tx: 0, ty: 0 };
+                const o = gridHost.mapToItem(root, 0, 0);
+                // Layout moves gridHost without a signal mapToItem would follow.
+                gridHost.x; gridHost.y; gridHost.width; wrap.width; stage.x; stage.width;
+                const vg = root.screenGeo, sg = effect.boardScreenGeo;
+                const tx = vg.x - sg.x - o.x, ty = vg.y - sg.y - o.y;
+                const w = vg.width + (r.width - vg.width) * g;
+                const x = tx + (r.x - tx) * g, y = ty + (r.y - ty) * g;
+                const h = vg.height + (r.height - vg.height) * g;
+                // Cells have the screen's aspect (see stage), so w / r.width == h / r.height.
+                const sx = w / r.width, sy = h / r.height;
+                return { sx: sx, sy: sy, tx: x - r.x * sx, ty: y - r.y * sy };
+            }
 
             // The search field calls this first (a TextField would otherwise eat
             // Delete and Ctrl+Z); keys nothing focused takes come here directly.
             Keys.onPressed: event => root.handleKey(event)
+            Keys.onReleased: event => {
+                if (effect.dragWindow && event.key === Qt.Key_Control) { effect.dragCtrl = false; event.accepted = true; }
+            }
+            // ↑↓ (wraps) and the 3-finger swipe (stops at the ends): next/previous rail row.
+            function stepProject(d, wrap = true) {
+                const rowsNow = root.projectRows, n = rowsNow.length;
+                effect.deskNav = false;
+                if (!n) return;
+                const i = effect.railIndex + (d > 0 ? 1 : -1);
+                if (!wrap && (i < 0 || i >= n)) return;
+                effect.railIndex = (i + n) % n;
+                if (!rowsNow[effect.railIndex].create) root.pick(rowsNow[effect.railIndex].id);
+            }
+            Connections {
+                target: effect
+                enabled: view.primary
+                function onStepRequested(d) { root.stepProject(d, false); }
+            }
             function handleKey(event) {
+                if (!effect.isOpen) { event.accepted = true; return; }
                 const rowsNow = root.projectRows;
-                if (event.key === Qt.Key_Escape) {
-                    if (effect.dragWindow) effect.cancelDrag();
-                    else if (effect.deleting) effect.deleting = "";
-                    else if (effect.renaming) effect.renaming = "";
-                    else effect.close();
+                if (effect.dragWindow) {
+                    // Esc cancels; Ctrl pressed without moving the mouse still counts.
+                    if (event.key === Qt.Key_Escape) root.dragCancel();
+                    else if (event.key === Qt.Key_Control) root.ctrlOn();
                     event.accepted = true;
-                } else if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)) {
-                    effect.undo();
+                } else if (event.key === Qt.Key_Escape) {
+                    clickTimer.stop();
+                    if (effect.deleting) effect.deleting = "";
+                    else if (effect.renaming) effect.renaming = "";
+                    else if (effect.focusedWindow) effect.focusedWindow = null;
+                    else effect.close();
                     event.accepted = true;
                 } else if (effect.deleting) {
                     deleteBox.handleKey(event);
                 } else if (effect.renaming) {
                     return;
-                } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
-                    effect.windowFocus = !effect.windowFocus && effect.selectedWindow !== null;
+                } else if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)) {
+                    effect.undo();
                     event.accepted = true;
-                } else if (effect.windowFocus) {
-                    windowPanel.handleKey(event);
+                } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                    root.cycle(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1);
+                    event.accepted = true;
+                } else if (effect.focusedWindow && root.focusKey(event)) {
+                    event.accepted = true;
+                } else if ((event.key === Qt.Key_Right || event.key === Qt.Key_Left) && !effect.query) {
+                    const ds = Array.from(KWinComponents.Workspace.desktops), n = ds.length;
+                    const i = Math.max(0, ds.indexOf(effect.selDesk));
+                    effect.selDesk = ds[Math.max(0, Math.min(n - 1, i + (event.key === Qt.Key_Right ? 1 : -1)))];
+                    effect.deskNav = true;
+                    event.accepted = true;
                 } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-                    const n = rowsNow.length;
-                    if (n) {
-                        effect.railIndex = (effect.railIndex + (event.key === Qt.Key_Down ? 1 : n - 1)) % n;
-                        if (!rowsNow[effect.railIndex].create) effect.selected = rowsNow[effect.railIndex].id;
-                    }
+                    root.stepProject(event.key === Qt.Key_Down ? 1 : -1);
                     event.accepted = true;
                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     const row = rowsNow[Math.min(effect.railIndex, rowsNow.length - 1)];
-                    if (row) row.create ? effect.create(effect.query) : effect.switchTo(row.id);
+                    if (row) row.create ? effect.create(effect.query) : effect.switchTo(row.id, effect.deskNav && row.id === effect.selected ? effect.selDesk : null);
                     event.accepted = true;
                 } else if (event.key === Qt.Key_F2) {
                     const row = rowsNow[effect.railIndex];
@@ -350,46 +681,580 @@ KWinComponents.SceneEffect {
                     event.accepted = true;
                 }
             }
-
-            // Swallow clicks on the board so only the dimmed margin closes it.
-            MouseArea {
-                anchors.fill: layout
-                onClicked: {}
+            function gridWindows() {
+                const out = [];
+                for (const d of KWinComponents.Workspace.desktops) {
+                    const c = cellOf(d.id), ws = [];
+                    if (!c) continue;
+                    for (let k = 0; k < c.tiles.count; k++) {
+                        const t = c.tiles.itemAt(k);
+                        if (t && t.visible && !out.some(o => o.w === t.window)) ws.push(t.window);
+                    }
+                    for (const w of ws) out.push({ w: w, d: d });
+                }
+                return out;
+            }
+            function cycle(dir) {
+                const l = gridWindows(), n = l.length;
+                if (!n) { effect.say("No windows in this project"); return; }
+                const i = l.findIndex(o => o.w === effect.focusedWindow);
+                const f = l[i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n];
+                effect.focusedWindow = f.w;
+                effect.focusDesk = f.d;
+                effect.selDesk = f.d;
+            }
+            // Keys with a focused window; false = not one of them.
+            function focusKey(event) {
+                const w = effect.focusedWindow, p = effect.selected, k = event.key, typing = effect.query !== "";   // search field owns 0-9 and Delete
+                const ds = Array.from(KWinComponents.Workspace.desktops), here = effect.desksIn(w, p);
+                const d = here.indexOf(effect.focusDesk && effect.focusDesk.id) !== -1 ? effect.focusDesk : ds.find(x => x.id === here[0]);
+                if (k === Qt.Key_Return || k === Qt.Key_Enter) effect.switchTo(p, d, w);
+                else if (k >= Qt.Key_1 && k <= Qt.Key_9 && !typing) {
+                    const to = ds[k - Qt.Key_1];
+                    if (!to) return true;
+                    effect.focusDesk = to;
+                    effect.selDesk = to;
+                    if (here.length !== 1 || here[0] !== to.id) {
+                        const m = effect.mapOf(w);
+                        effect.remember(w);
+                        m[p] = [to.id];
+                        effect.setPlacement(w, m);
+                        effect.say("Moved " + w.caption + " to desktop " + (k - Qt.Key_0));
+                    }
+                } else if (k === Qt.Key_0 && !typing) effect.toggleAllDesktops(w, p, d);
+                else if (k === Qt.Key_Delete && !typing) effect.removeHere(w, p, d);
+                else if (k === Qt.Key_W && (event.modifiers & Qt.ControlModifier)) effect.closeWin(w);
+                else return false;
+                return true;
             }
 
-            RowLayout {
-                id: layout
-                anchors.fill: parent
-                anchors.margins: root.gap * 2
-                spacing: root.gap
+            // --- Project switch: slide ----------------------------------------
+            // The outgoing grid and header are frozen into snapshots (taken a frame before `selected` changes) that
+            // slide out while the live ones, already bound to the new project, slide in.
+            property string pendId: ""
+            property int slideDir: 1
+            property real gridIn: 1
+            readonly property bool sliding: slideAnim.running
+            function cutSlide() { kick.running = false; pendId = ""; if (slideAnim.running) slideAnim.complete(); }
+            function pick(id) {
+                if (effect.zooming || !effect.isOpen) { cutSlide(); effect.selected = id; return; }
+                if (id === effect.selected && pendId === "") return;
+                if (slideAnim.running) slideAnim.complete();
+                pendId = id;
+                headSnap.cw = head.width; headSnap.ch = head.height;
+                gridSnap.scheduleUpdate();
+                headSnap.scheduleUpdate();
+                kick.ticks = 0;
+                kick.running = true;
+            }
+            FrameAnimation {
+                id: kick
+                property int ticks: 0
+                // Two ticks: the snapshot must be rendered once before the project changes.
+                onTriggered: {
+                    if (++ticks < 2) return;
+                    running = false;
+                    const id = root.pendId;
+                    root.pendId = "";
+                    const rows = root.projectRows, a = rows.findIndex(r => r.id === effect.selected), b = rows.findIndex(r => r.id === id);
+                    if (!effect.isOpen || effect.zooming || id === effect.selected) return;
+                    root.slideDir = b < a ? -1 : 1;
+                    effect.selected = id;
+                    slideAnim.restart();
+                }
+            }
+            ParallelAnimation {
+                id: slideAnim
+                readonly property var ez: [0.16, 1, 0.3, 1, 1, 1]   // cubic-bezier(.16, 1, .3, 1)
+                readonly property real gd: root.reduced ? 0 : stage.height * 0.22 * root.slideDir
+                readonly property real hd: root.reduced ? 0 : 14 * root.slideDir
+                NumberAnimation { target: gridTr; property: "y"; from: slideAnim.gd; to: 0; duration: root.reduced ? 120 : 160; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                NumberAnimation { target: root; property: "gridIn"; from: 0; to: 1; duration: root.reduced ? 120 : 160; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                NumberAnimation { target: gridOldTr; property: "y"; from: 0; to: -slideAnim.gd; duration: root.reduced ? 120 : 120; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                NumberAnimation { target: gridSnap; property: "opacity"; from: 1; to: 0.001; duration: root.reduced ? 120 : 120; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                NumberAnimation { target: headTr; property: "y"; from: slideAnim.hd; to: 0; duration: root.reduced ? 120 : 150; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                NumberAnimation { target: head; property: "opacity"; from: 0; to: 1; duration: root.reduced ? 120 : 150; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                NumberAnimation { target: headOldTr; property: "y"; from: 0; to: -slideAnim.hd; duration: root.reduced ? 120 : 100; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                NumberAnimation { target: headSnap; property: "opacity"; from: 1; to: 0.001; duration: root.reduced ? 120 : 100; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                onRunningChanged: if (!running) threads.requestPaint()
+            }
 
-                // --- Projects rail / drop tray ----------------------------
-                Rectangle {
-                    id: rail
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 16
-                    Layout.fillHeight: true
-                    radius: Kirigami.Units.cornerRadius
-                    color: effect.dragWindow ? Qt.alpha(Kirigami.Theme.highlightColor, 0.12) : Kirigami.Theme.alternateBackgroundColor
-                    border.width: effect.dragWindow ? 2 : 1
-                    border.color: effect.dragWindow ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.15)
+            // --- Drag with the Magnet feel -------------------------------------
+            readonly property bool reduced: Kirigami.Units.longDuration === 0
+            property bool ghostOn: false
+            property var ghostWindow: null
+            property real ghostW: 0
+            property real ghostH: 0
+            property real gx: 0
+            property real gy: 0
+            property real gs: 1
+            property real gr: 0
+            property real gop: 1
+            property real gvx: 0
+            property real px: 0              // pointer
+            property real py: 0
+            property real offX: 0            // grab offset, easing out over 180 ms
+            property real offY: 0
+            property real gt0: 0
+            property Item landTile: null     // tile hidden until the ghost has landed on it
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: Kirigami.Units.largeSpacing
-                        spacing: Kirigami.Units.smallSpacing
+            function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+            function dnum(id) { return Array.from(KWinComponents.Workspace.desktops, d => d.id).indexOf(id) + 1; }
+            function ordered(ids) { return ids.slice().sort((a, b) => dnum(a) - dnum(b)); }
+            function deskList(ids) {
+                const n = KWinComponents.Workspace.desktops.length;
+                return ids.length === n ? "all desktops" : (ids.length > 1 ? "desktops " : "desktop ") + ordered(ids).map(dnum).join(", ");
+            }
+            // What a release would do right now.
+            readonly property string dragTip: {
+                const e = effect;
+                if (!e.dragWindow) return "";
+                const c = e.dragCtrl, home = e.selected === e.dragFrom, hp = e.hotP, hd = e.hotD;
+                const B = t => "<b>" + root.esc(t) + "</b>", here = B(e.name(e.selected));
+                const names = Object.keys(e.dragMap0).map(p => root.esc(e.name(p))).join(", ");
+                if (hp) {
+                    const open = hp !== e.selected ? " · hold to open it and pick " + (c ? "desktops" : "a desktop") : "";
+                    return c ? "Ctrl release: also in " + B(e.name(hp)) + " · desktops unchanged" + open
+                             : "Release <b>moves</b> it to " + B(e.name(hp)) + " only" + open;
+                }
+                if (hd) {
+                    const d = "<b>desktop " + root.dnum(hd) + "</b>";
+                    if (c) return home ? "Ctrl release: on <b>" + root.deskList(e.dragDs) + "</b> · sweep back to remove"
+                                       : "Ctrl release: also in " + here + " on " + d + " · stays where it is in " + names;
+                    return home ? "Release <b>moves</b> it to " + d + " only · hold Ctrl to add instead"
+                                : "Release: in " + here + " only · on " + d + " only · hold Ctrl to add instead";
+                }
+                return "Drop on a desktop, or on a project · hold a project to open it · Ctrl adds instead of moving";
+            }
 
-                        PC3.Label {
-                            visible: effect.dragWindow !== null
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            text: "Sweep over projects to add them · release here to apply · Alt+release moves · Esc cancels"
+            function dragStart(tile, p) {
+                const w = tile.window;
+                clickTimer.stop();
+                flight.stop();
+                effect.hoveredWindow = null;
+                effect.focusedWindow = null;
+                const m = effect.mapOf(w), c = tile.mapToItem(root, tile.width / 2, tile.height / 2);
+                effect.dragFrom = effect.selected;
+                effect.dragMap0 = m;
+                effect.dragDs = (m[effect.selected] || []).slice();
+                effect.dragCtrl = false;
+                effect.hotP = "";
+                effect.hotD = "";
+                effect.springP = "";
+                effect.dragWindow = w;
+                ghostWindow = w;
+                ghostW = tile.width;
+                ghostH = tile.height;
+                landTile = null;
+                px = p.x; py = p.y;
+                gx = c.x; gy = c.y; gs = 1; gr = 0; gvx = 0; gop = 1;
+                offX = c.x - p.x; offY = c.y - p.y;
+                gt0 = Date.now();
+                ghostOn = true;
+            }
+            function ctrlOn() {
+                if (effect.dragCtrl) return;
+                effect.dragCtrl = true;
+                if (effect.hotD && effect.selected === effect.dragFrom && effect.dragDs.indexOf(effect.hotD) === -1)
+                    effect.dragDs = effect.dragDs.concat([effect.hotD]);
+            }
+            function spring(pid) {
+                springTimer.stop();
+                effect.springP = "";
+                if (pid && pid !== effect.selected) { effect.springP = pid; springTimer.restart(); }
+            }
+            Timer {
+                id: springTimer
+                interval: 450
+                onTriggered: {
+                    const pid = effect.springP;
+                    effect.springP = "";
+                    if (!effect.dragWindow || !pid) return;
+                    root.pick(pid);
+                    effect.railIndex = Math.max(0, root.projectRows.findIndex(r => r.id === pid));
+                }
+            }
+            function dragMove(p, ctrlHeld) {
+                px = p.x; py = p.y;
+                if (ctrlHeld) ctrlOn(); else effect.dragCtrl = false;
+                let pid = "", dd = "";
+                const r = rail.mapFromItem(root, p.x, p.y);
+                if (r.x >= 0 && r.y >= 0 && r.x <= rail.width && r.y <= rail.height) {
+                    const l = railList.mapFromItem(root, p.x, p.y);
+                    const it = railList.itemAt(l.x + railList.contentX, l.y + railList.contentY);
+                    if (it && !it.modelData.create) pid = it.pid;
+                } else {
+                    const g = grid.mapFromItem(root, p.x, p.y), c = grid.childAt(g.x, g.y + gridTr.y);   // final layout, not mid-slide
+                    if (c && c.modelData) dd = c.modelData.id;
+                }
+                if (effect.dragCtrl && effect.selected === effect.dragFrom && dd && dd !== effect.hotD
+                    && (effect.dragMap0[effect.dragFrom] || []).indexOf(dd) === -1) {
+                    const i = effect.dragDs.indexOf(dd);
+                    effect.dragDs = i === -1 ? effect.dragDs.concat([dd]) : effect.dragDs.filter(x => x !== dd);
+                }
+                if (pid !== effect.hotP) spring(pid);
+                effect.hotP = pid;
+                effect.hotD = dd;
+            }
+            function magnet() {
+                if (effect.hotD) {
+                    const c = cellOf(effect.hotD);
+                    if (c) { const m = c.miniItem, q = m.mapToItem(root, m.width / 2, m.height / 2); return { x: q.x, y: q.y, w: m.width * 0.42 }; }
+                } else if (effect.hotP) {
+                    const r = railRow(effect.hotP);
+                    if (r) { const q = r.card.mapToItem(root, r.card.width / 2, r.card.height / 2); return { x: q.x, y: q.y, w: r.card.width / 3.3 }; }
+                }
+                return null;
+            }
+            function gTick() {
+                if (!effect.dragWindow) return;
+                const rm = root.reduced;
+                const k = Math.min(1, (Date.now() - gt0) / 180), e = 1 - Math.pow(1 - k, 3);
+                let tx = px + offX * (1 - e), ty = py + offY * (1 - e), ts = 1;
+                const m = rm ? null : magnet();
+                if (m) {
+                    tx += (m.x - tx) * 0.3;
+                    ty += (m.y - ty) * 0.3;
+                    ts = Math.max(0.2, Math.min(1, m.w / Math.max(1, ghostW)));
+                }
+                const ox = gx;
+                if (rm) { gx = tx; gy = ty; } else { gx += (tx - gx) * 0.45; gy += (ty - gy) * 0.45; }
+                gvx = gx - ox;
+                gs += (ts - gs) * (rm ? 1 : 0.22);
+                if (!rm) gr += (Math.max(-8, Math.min(8, gvx * 0.45)) - gr) * 0.2;
+            }
+            FrameAnimation { running: root.ghostOn && effect.dragWindow !== null; onTriggered: root.gTick() }
+
+            // The window's tiles in the grid.
+            function tilesOf(w) {
+                const out = [];
+                for (let i = 0; i < grid.children.length; i++) {
+                    const c = grid.children[i];
+                    if (!c.tiles) continue;
+                    for (let k = 0; k < c.tiles.count; k++) {
+                        const t = c.tiles.itemAt(k);
+                        if (t && t.window === w && t.visible) out.push(t);
+                    }
+                }
+                return out;
+            }
+            function land(w) { Qt.callLater(() => landNow(w)); }
+            function landNow(w) {
+                let tile = null, best = Infinity;
+                for (const t of effect.shown(w, effect.selected) ? tilesOf(w) : []) {
+                    const c = t.mapToItem(root, t.width / 2, t.height / 2), d = Math.hypot(c.x - gx, c.y - gy);
+                    if (d < best) { best = d; tile = t; }
+                }
+                let target = tile;
+                if (!tile) {
+                    const m = effect.mapOf(w), pid = Object.keys(m)[0], row = pid ? railRow(pid) : null;
+                    target = row && m[pid].length ? row.miniCell(m[pid][0]) : null;
+                }
+                if (!target) { ghostOn = false; return; }
+                const c = target.mapToItem(root, target.width / 2, target.height / 2);
+                landTile = tile;
+                const rm = root.reduced;
+                flight.ms = rm ? 120 : 300;
+                fx.from = gx; fx.to = rm ? gx : c.x;
+                fy.from = gy; fy.to = rm ? gy : c.y;
+                fs.from = gs; fs.to = rm ? gs : target.width / Math.max(1, ghostW);
+                fr.from = gr; fr.to = 0;
+                fo.from = gop; fo.to = tile && !rm ? 1 : 0;
+                flight.start();
+            }
+            ParallelAnimation {
+                id: flight
+                property int ms: 300
+                NumberAnimation { id: fx; target: root; property: "gx"; duration: flight.ms; easing.type: Easing.OutExpo }
+                NumberAnimation { id: fy; target: root; property: "gy"; duration: flight.ms; easing.type: Easing.OutExpo }
+                NumberAnimation { id: fs; target: root; property: "gs"; duration: flight.ms; easing.type: Easing.OutExpo }
+                NumberAnimation { id: fr; target: root; property: "gr"; duration: flight.ms; easing.type: Easing.OutExpo }
+                NumberAnimation { id: fo; target: root; property: "gop"; duration: flight.ms; easing.type: Easing.OutExpo }
+                onFinished: { root.ghostOn = false; root.landTile = null; root.gop = 1; }
+            }
+            Connections {
+                target: effect
+                function onIsOpenChanged() {
+                    if (effect.isOpen) return;
+                    flight.stop();
+                    springTimer.stop();
+                    root.ghostOn = false;
+                    root.landTile = null;
+                }
+            }
+
+            function dragCancel() {
+                const w = effect.dragWindow;
+                if (!w) return;
+                springTimer.stop();
+                root.cutSlide();
+                effect.selected = effect.dragFrom;
+                effect.railIndex = Math.max(0, projectRows.findIndex(r => r.id === effect.dragFrom));
+                effect.cancelDrag();
+                effect.say("Drag cancelled");
+                land(w);
+            }
+            function dragEnd(p, ctrlHeld) {
+                const w = effect.dragWindow;
+                if (!w) return;
+                dragMove(p, ctrlHeld);
+                springTimer.stop();
+                const sel = effect.selected, home = sel === effect.dragFrom, ctrl = effect.dragCtrl, hp = effect.hotP, hd = effect.hotD;
+                const dk0 = effect.dragMap0, ds0 = dk0[effect.dragFrom] || [], ds = effect.dragDs.slice(), cap = w.caption;
+                effect.cancelDrag();
+                const norm = m => JSON.stringify(Object.keys(m).sort().map(k => [k, ordered(m[k])]));
+                const done = (dk, msg) => {
+                    if (norm(dk) !== norm(dk0)) { effect.remember(w); effect.setPlacement(w, dk); effect.say(msg); }
+                };
+                if (hp) {
+                    if (ctrl) done(Object.assign({}, dk0, { [hp]: dk0[hp] || ds0 }), cap + " also in " + effect.name(hp));
+                    else done({ [hp]: dk0[hp] || ds0 }, "Moved " + cap + " to " + effect.name(hp));
+                } else if (hd) {
+                    const n = "desktop " + dnum(hd);
+                    if (home) {
+                        if (ctrl) done(Object.assign({}, dk0, { [sel]: ds }), cap + " on " + deskList(ds));
+                        else done(Object.assign({}, dk0, { [sel]: [hd] }), "Moved " + cap + " to " + n);
+                    } else if (ctrl) {
+                        done(Object.assign({}, dk0, { [sel]: Array.from(new Set((dk0[sel] || []).concat([hd]))) }), cap + " also in " + effect.name(sel) + " · " + n);
+                    } else done({ [sel]: [hd] }, "Moved " + cap + " to " + effect.name(sel) + " · " + n);
+                }
+                land(w);
+            }
+
+            function cellOf(did) {
+                for (let i = 0; i < grid.children.length; i++) {
+                    const c = grid.children[i];
+                    if (c.modelData && c.modelData.id === did) return c;
+                }
+                return null;
+            }
+            function railRow(pid) {
+                const ch = railList.contentItem.children;
+                for (let i = 0; i < ch.length; i++) if (ch[i].pid === pid) return ch[i];
+                return null;
+            }
+            // Branch A threads for window w: arcs between its copies in the grid, and per
+            function drawLinks(ctx, w, alpha) {
+                const hl = effect.acc, T = [], prs = [];
+                for (const t of tilesOf(w)) {
+                    const p = t.mapToItem(threads, t.width / 2, t.height / 2);
+                    T.push([p.x, p.y]);
+                }
+                if (!T.length) return;
+                for (const pid of effect.projectsOf(w)) {
+                    const row = railRow(pid), Q = [];
+                    if (!row) continue;
+                    for (const did of effect.desksIn(w, pid)) {
+                        const m = row.miniCell(did);
+                        if (!m) continue;
+                        const p = m.mapToItem(threads, m.width / 2, m.height / 2);
+                        Q.push([p.x, p.y]);
+                    }
+                    if (!Q.length) continue;
+                    const j = row.card.mapToItem(threads, row.card.width + 16, row.card.height / 2);
+                    prs.push({ c: row.accent, J: [j.x, j.y], Q: Q });
+                }
+                const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+                const ends = prs.map(p => p.Q.length === 1 ? p.Q[0] : p.J);
+                let si = 0, best = Infinity;
+                T.forEach((t, i) => {
+                    const cost = T.reduce((n, u, k) => n + (k === i ? 0 : dist(t, u)), 0) + ends.reduce((n, e) => n + dist(t, e), 0);
+                    if (cost < best) { best = cost; si = i; }
+                });
+                const S = T[si];
+                const line = (col, lw, a, draw) => {
+                    ctx.globalAlpha = alpha * a; ctx.strokeStyle = col; ctx.lineWidth = lw;
+                    ctx.beginPath(); ctx.moveTo(S[0], S[1]); draw(); ctx.stroke();
+                };
+                const dot = (x, y, r, fill, stroke, lw, a) => {
+                    ctx.globalAlpha = alpha * a;
+                    ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI);
+                    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+                    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+                };
+                const ring = (q, col) => { dot(q[0], q[1], 6.5, null, col, 1.5, 0.55); dot(q[0], q[1], 3, col, null, 0, 1); };
+                const trunk = (q, col) => {
+                    const k = Math.max(60, (S[0] - q[0]) * 0.45);
+                    line(col, 2.2, 0.9, () => ctx.bezierCurveTo(S[0] - k, S[1], q[0] + k, q[1], q[0], q[1]));
+                };
+                T.forEach((t, i) => {
+                    if (i === si) return;
+                    line(hl, 1.6, 0.8, () => ctx.quadraticCurveTo((S[0] + t[0]) / 2, Math.min(S[1], t[1]) - 60, t[0], t[1]));
+                    dot(t[0], t[1], 4, hl, null, 0, 1);
+                });
+                for (const p of prs) {
+                    if (p.Q.length === 1) { trunk(p.Q[0], p.c); ring(p.Q[0], p.c); continue; }
+                    trunk(p.J, p.c);
+                    for (const q of p.Q) {
+                        ctx.globalAlpha = alpha * 0.9; ctx.strokeStyle = p.c; ctx.lineWidth = 1.4;
+                        ctx.beginPath(); ctx.moveTo(p.J[0], p.J[1]);
+                        ctx.bezierCurveTo(p.J[0] - 12, p.J[1], q[0] + 18, q[1], q[0], q[1]);
+                        ctx.stroke();
+                        ring(q, p.c);
+                    }
+                    dot(p.J[0], p.J[1], 4.5, "#12141b", p.c, 2, 1);
+                }
+                dot(S[0], S[1], 6, null, "#ffffff", 2, 1);
+            }
+
+            // Swallow clicks on the board so only the dimmed margin closes it.
+            MouseArea { anchors.fill: wrap; onClicked: {} }
+            MouseArea { anchors.fill: rail; onClicked: {} }
+
+            Item {
+                id: wrap
+                height: root.height - 50
+                width: Math.min(height * 16 / 10.7, root.width - 208)
+                x: root.width / 2 + 92 - width / 2
+                y: 12
+
+                Item {
+                    id: bar
+                    height: 40
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 4
+                    anchors.rightMargin: 4
+                    opacity: effect.gridVal
+                    readonly property real side: (width - 380 - 28) / 2
+                    readonly property bool renamingSel: effect.renaming !== "" && effect.renaming === effect.selected
+
+                    // Frozen outgoing header (see root.pick); never hidden, or it would not be re-rendered.
+                    ShaderEffectSource {
+                        id: headSnap
+                        property real cw: 0
+                        property real ch: 0
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: cw; height: ch
+                        sourceItem: head
+                        live: false
+                        opacity: 0.001
+                        textureSize: Qt.size(Math.max(1, width * Screen.devicePixelRatio), Math.max(1, height * Screen.devicePixelRatio))
+                        transform: Translate { id: headOldTr }
+                    }
+                    Row {
+                        id: head
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+                        transform: Translate { id: headTr }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 10; height: 10; radius: 5
+                            color: effect.accent(effect.selected)
                         }
-                        PC3.TextField {
+                        Text {
+                            id: headName
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: !bar.renamingSel
+                            width: Math.min(implicitWidth, Math.max(60, bar.side - 170))
+                            elide: Text.ElideRight
+                            font.family: "Noto Sans"
+                            font.pixelSize: 21
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: -0.21
+                            color: effect.ink
+                            text: effect.name(effect.selected)
+                        }
+                        Item {
+                            visible: bar.renamingSel
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 200; height: 30
+                            TextInput {
+                                id: renInput
+                                anchors.fill: parent
+                                anchors.bottomMargin: 2
+                                verticalAlignment: TextInput.AlignVCenter
+                                focus: bar.renamingSel
+                                font.family: "Noto Sans"
+                                font.pixelSize: 21
+                                font.weight: Font.DemiBold
+                                color: effect.ink
+                                selectionColor: effect.acc
+                                selectedTextColor: "#0b1420"
+                                clip: true
+                                text: effect.name(effect.selected)
+                                Accessible.name: "New name for " + effect.name(effect.selected)
+                                onVisibleChanged: if (visible) { text = effect.name(effect.selected); forceActiveFocus(); selectAll(); }
+                                Keys.onReturnPressed: event => { effect.rename(effect.selected, text); event.accepted = true; }
+                                Keys.onEnterPressed: event => { effect.rename(effect.selected, text); event.accepted = true; }
+                            }
+                            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: effect.acc }
+                        }
+                        Rectangle {
+                            visible: effect.selected === KWinComponents.Workspace.currentActivity
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: hereLabel.implicitWidth + 12
+                            height: 16
+                            radius: 5
+                            color: effect.accSoft
+                            Text {
+                                id: hereLabel
+                                anchors.centerIn: parent
+                                font.family: "Noto Sans"
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 0.6
+                                font.capitalization: Font.AllUppercase
+                                color: effect.acc
+                                text: "here"
+                            }
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            font.family: "Noto Sans"
+                            font.pixelSize: 11
+                            color: effect.mute
+                            text: { const n = effect.windowsIn(effect.selected).length; return n + (n === 1 ? " window" : " windows"); }
+                        }
+                    }
+
+                    Rectangle {
+                        id: field
+                        x: (bar.width - width) / 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 380; height: 40; radius: 20
+                        color: Qt.rgba(22 / 255, 25 / 255, 33 / 255, 0.8)
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 20
+                            color: "transparent"
+                            border.width: search.activeFocus ? 1.5 : 1
+                            border.color: search.activeFocus ? effect.acc : effect.line
+                        }
+                        Text {
+                            id: glyph
+                            x: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            font.family: "Noto Sans"
+                            font.pixelSize: 13
+                            color: effect.faint
+                            text: "⌕"
+                        }
+                        Text {
+                            anchors.left: search.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: search.text === ""
+                            font.family: "Noto Sans"
+                            font.pixelSize: 14
+                            color: effect.faint
+                            text: "Find or create a project…"
+                        }
+                        TextInput {
                             id: search
-                            visible: effect.dragWindow === null
-                            Layout.fillWidth: true
-                            focus: !effect.windowFocus && !effect.renaming
-                            placeholderText: "Find or create a project…"
+                            anchors.left: glyph.right
+                            anchors.leftMargin: 8
+                            anchors.right: parent.right
+                            anchors.rightMargin: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            clip: true
+                            focus: !effect.renaming
+                            font.family: "Noto Sans"
+                            font.pixelSize: 14
+                            color: effect.ink
+                            selectionColor: effect.acc
+                            selectedTextColor: "#0b1420"
                             text: effect.query
                             onTextChanged: { effect.query = text; effect.railIndex = 0; }
                             Keys.onPressed: event => root.handleKey(event)
@@ -398,379 +1263,966 @@ KWinComponents.SceneEffect {
                                 const r = root.projectRows[effect.railIndex];
                                 return !r ? "" : r.create ? "Enter creates " + effect.query.trim() : "Enter switches to " + effect.name(r.id);
                             }
-                        }
-
-                        ListView {
-                            id: railList
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            spacing: Kirigami.Units.smallSpacing
-                            model: root.projectRows
-                            currentIndex: effect.railIndex
-                            Accessible.role: Accessible.List
-                            Accessible.name: "Projects"
-
-                            delegate: Rectangle {
-                                id: row
-                                required property var modelData
-                                required property int index
-                                readonly property string pid: modelData.id
-                                readonly property bool here: !modelData.create && pid === KWinComponents.Workspace.currentActivity
-                                readonly property bool inIt: effect.dragWindow !== null && !modelData.create && effect.shown(effect.dragWindow, pid)
-                                readonly property bool added: effect.picked.indexOf(pid) !== -1
-                                width: railList.width
-                                height: effect.dragWindow ? Kirigami.Units.gridUnit * 3.5 : Kirigami.Units.gridUnit * 2.2
-                                radius: Kirigami.Units.cornerRadius
-                                color: added ? Qt.alpha(Kirigami.Theme.highlightColor, 0.35)
-                                     : (index === effect.railIndex && !effect.dragWindow) ? Qt.alpha(Kirigami.Theme.highlightColor, 0.25)
-                                     : pid === effect.selected && !effect.dragWindow ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
-                                border.width: effect.dragWindow && effect.hoverRow === pid ? 2 : effect.dragWindow ? 1 : 0
-                                border.color: effect.dragWindow && effect.hoverRow === pid ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.2)
-                                Accessible.role: Accessible.ListItem
-                                Accessible.name: modelData.create ? "Create " + effect.query.trim()
-                                               : effect.name(pid) + (here ? ", current project" : "") + ", " + effect.windowsIn(pid).length + " windows"
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: Kirigami.Units.largeSpacing
-                                    anchors.rightMargin: Kirigami.Units.smallSpacing
-                                    spacing: Kirigami.Units.smallSpacing
-                                    visible: effect.renaming !== row.pid || row.modelData.create
-
-                                    Kirigami.Icon {
-                                        source: row.modelData.create ? "list-add" : row.here ? "go-next" : "activities"
-                                        implicitWidth: Kirigami.Units.iconSizes.small
-                                        implicitHeight: implicitWidth
-                                    }
-                                    PC3.Label {
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                        font.bold: row.here
-                                        text: row.modelData.create ? "Create “" + effect.query.trim() + "”" : effect.name(row.pid)
-                                    }
-                                    PC3.Label {
-                                        visible: !row.modelData.create
-                                        opacity: 0.7
-                                        text: effect.dragWindow
-                                            ? (row.inIt && !effect.dragAlt ? "already here" : row.added ? "+ added" : "")
-                                            : String(effect.windowsIn(row.pid).length)
-                                    }
-                                    PC3.ToolButton {
-                                        visible: !row.modelData.create && !effect.dragWindow && row.index === effect.railIndex
-                                        icon.name: "edit-rename"
-                                        display: PC3.AbstractButton.IconOnly
-                                        text: "Rename (F2)"
-                                        PC3.ToolTip.text: text
-                                        PC3.ToolTip.visible: hovered
-                                        onClicked: effect.renaming = row.pid
-                                    }
-                                    PC3.ToolButton {
-                                        visible: !row.modelData.create && !effect.dragWindow && row.index === effect.railIndex
-                                        icon.name: "edit-delete"
-                                        display: PC3.AbstractButton.IconOnly
-                                        text: "Delete (Del)"
-                                        PC3.ToolTip.text: text
-                                        PC3.ToolTip.visible: hovered
-                                        onClicked: effect.askDelete(row.pid)
-                                    }
-                                }
-
-                                PC3.TextField {
-                                    anchors.fill: parent
-                                    visible: effect.renaming === row.pid && !row.modelData.create
-                                    focus: visible
-                                    text: effect.name(row.pid)
-                                    Accessible.name: "New name for " + effect.name(row.pid)
-                                    onVisibleChanged: if (visible) { forceActiveFocus(); selectAll(); }
-                                    // Accept Enter here, or it reaches the board and switches project.
-                                    Keys.onReturnPressed: event => { effect.rename(row.pid, text); event.accepted = true; }
-                                    Keys.onEnterPressed: event => { effect.rename(row.pid, text); event.accepted = true; }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    z: -1
-                                    acceptedButtons: Qt.LeftButton
-                                    onClicked: {
-                                        effect.railIndex = row.index;
-                                        if (row.modelData.create) effect.create(effect.query);
-                                        else effect.selected = row.pid;
-                                    }
-                                    onDoubleClicked: if (!row.modelData.create) effect.switchTo(row.pid)
-                                }
+                            Connections {
+                                target: effect
+                                function onQueryChanged() { if (search.text !== effect.query) search.text = effect.query; }
                             }
+                        }
+                    }
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, bar.side)
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideRight
+                        font.family: "Noto Sans"
+                        font.pixelSize: 12
+                        color: effect.faint
+                        text: {
+                            const w = effect.focusedWindow;
+                            if (w) return w.caption + " · in " + effect.projectsOf(w).length + " project" + (effect.projectsOf(w).length > 1 ? "s" : "") + " · on " + root.deskList(effect.desksIn(w, effect.selected));
+                            return effect.deskNav && effect.selDesk ? "Desktop " + root.dnum(effect.selDesk.id) + " · Enter goes there" : "";
                         }
                     }
                 }
 
-                // --- Desktop grid of the selected project ----------------
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: Kirigami.Units.smallSpacing
+                Item {
+                    id: stage
+                    // Every desktop cell has exactly the screen's aspect, so the zoom is a uniform scale (no letterboxed thumbnails).
+                    readonly property int cols: Math.max(1, KWinComponents.Workspace.desktopGridWidth)
+                    readonly property int rows: Math.max(1, Math.ceil(root.nd / cols))
+                    readonly property real ar: root.screenGeo.width / Math.max(1, root.screenGeo.height)
+                    // Whole-pixel cells (the layout rounds fractions, which would skew the aspect again): width a multiple of the screen's reduced ratio.
+                    readonly property real step: {
+                        const w = Math.round(root.screenGeo.width), h = Math.round(root.screenGeo.height);
+                        let a = w, b = h;
+                        while (b) [a, b] = [b, a % b];
+                        return w / a <= 32 ? w / a : 1;
+                    }
+                    readonly property real cellW: Math.max(step, Math.floor(Math.min((parent.width - 14 - (cols - 1) * 6) / cols,
+                                                                                    (parent.height - 48 - 14 - (rows - 1) * 6) / rows * ar) / step) * step)
+                    x: (parent.width - width) / 2
+                    y: 48
+                    width: cellW * cols + (cols - 1) * 6 + 14
+                    height: cellW / ar * rows + (rows - 1) * 6 + 14
 
-                    RowLayout {
-                        Kirigami.Heading {
-                            level: 2
-                            text: effect.name(effect.selected)
-                        }
-                        PC3.Label {
-                            opacity: 0.7
-                            text: effect.selected === KWinComponents.Workspace.currentActivity
-                                  ? "current project · " + (KWinComponents.Workspace.currentDesktop ? KWinComponents.Workspace.currentDesktop.name : "")
-                                  : "click a desktop to go there · double-click a window to focus it"
-                        }
+                    Kirigami.ShadowedRectangle {
+                        anchors.fill: parent
+                        radius: 14
+                        color: Qt.rgba(22 / 255, 25 / 255, 33 / 255, 0.6)
+                        opacity: effect.gridVal
+                        shadow.size: 80
+                        shadow.yOffset: 30
+                        shadow.color: Qt.rgba(0, 0, 0, 0.55)
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        opacity: effect.gridVal
+                        radius: 14
+                        color: "transparent"
+                        border.width: 1
+                        border.color: effect.line
                     }
 
-                    GridLayout {
-                        id: grid
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        columns: Math.max(1, KWinComponents.Workspace.desktopGridWidth)
-                        rowSpacing: Kirigami.Units.smallSpacing
-                        columnSpacing: Kirigami.Units.smallSpacing
+                    Item {
+                        id: gridHost
+                        anchors.fill: parent
+                        anchors.margins: 7
+                        clip: root.sliding
 
-                        Repeater {
-                            model: KWinComponents.Workspace.desktops
-                            delegate: Rectangle {
-                                id: cell
-                                required property var modelData
-                                readonly property bool current: modelData === KWinComponents.Workspace.currentDesktop
-                                                               && effect.selected === KWinComponents.Workspace.currentActivity
-                                readonly property real sx: mini.width / root.screenGeo.width
-                                readonly property real sy: mini.height / root.screenGeo.height
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                clip: true
-                                radius: Kirigami.Units.cornerRadius
-                                color: Kirigami.Theme.alternateBackgroundColor
-                                border.width: current || dropArea.containsDrag ? 2 : 1
-                                border.color: current || dropHover.hovered ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.15)
-                                Accessible.role: Accessible.Button
-                                Accessible.name: "Desktop " + modelData.name + " in " + effect.name(effect.selected)
+                        GridLayout {
+                            id: grid
+                            anchors.fill: parent
+                            opacity: (effect.zoomOn ? 1 : effect.gridVal) * root.gridIn
+                            transform: [
+                                Scale { xScale: root.zoom.sx; yScale: root.zoom.sy },
+                                Translate { x: root.zoom.tx; y: root.zoom.ty },
+                                Translate { id: gridTr }
+                            ]
+                            columns: Math.max(1, KWinComponents.Workspace.desktopGridWidth)
+                            rowSpacing: 6
+                            columnSpacing: 6
 
-                                // The desktop at its real aspect ratio, centred in the cell.
-                                Item {
-                                    id: mini
-                                    readonly property real aspect: root.screenGeo.width / root.screenGeo.height
-                                    width: Math.min(cell.width, cell.height * aspect)
-                                    height: width / aspect
-                                    anchors.centerIn: parent
-                                KWinComponents.DesktopBackground {
-                                    anchors.fill: parent
-                                    activity: effect.selected
-                                    desktop: cell.modelData
-                                    outputName: effect.boardScreen
-                                    opacity: 0.6
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: effect.switchTo(effect.selected, cell.modelData)
-                                }
-                                HoverHandler { id: dropHover; enabled: effect.dragWindow !== null }
-                                Item { id: dropArea; property bool containsDrag: dropHover.hovered && effect.dragWindow !== null }
+                            Repeater {
+                                model: KWinComponents.Workspace.desktops
+                                delegate: Item {
+                                    id: cell
+                                    required property var modelData
+                                    required property int index
+                                    readonly property bool current: modelData === KWinComponents.Workspace.currentDesktop
+                                                                   && effect.selected === KWinComponents.Workspace.currentActivity
+                                    readonly property real sx: mini.width / root.screenGeo.width
+                                    readonly property real sy: mini.height / root.screenGeo.height
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    opacity: effect.lacks(effect.selected, modelData.id) ? 0.38 : 1
+                                    Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                                    readonly property Item miniItem: mini
+                                    readonly property string wp: effect.wallpapers[effect.selected] || ""
+                                    // The live desktop is only needed sharp (focus cell, zoom start) or when no wallpaper image is known.
+                                    readonly property bool live: modelData === effect.focusDesktop || wp === ""
+                                    // No wallpaper image known: the blurred live desktop is captured once (it would otherwise re-render every frame), per project.
+                                    property string stillFor: ""
+                                    property string heldFor: ""
+                                    property string goneFor: ""
+                                    readonly property int rank: root.cellRank(modelData)
+                                    readonly property bool drop: effect.dragWindow !== null
+                                        && (effect.dragCtrl && effect.selected === effect.dragFrom && effect.hotD !== ""
+                                            ? effect.dragDs.indexOf(modelData.id) !== -1 : effect.hotD === modelData.id)
+                                    readonly property var tiles: thumbs
+                                    readonly property bool kbd: effect.deskNav && effect.selDesk === modelData
+                                    readonly property var wins: rank === 0 || root.stage >= rank * 4 - 3 ? effect.deskWindows(effect.selected, modelData.id) : []
+                                    readonly property var rects: effect.layoutRects(wins, mini.width, mini.height, 0.07, 0.05, 0.04)
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Desktop " + modelData.name + " in " + effect.name(effect.selected)
 
-                                Repeater {
-                                    model: KWinComponents.WindowFilterModel {
-                                        activity: effect.selected
-                                        desktop: cell.modelData
-                                        minimizedWindows: true
-                                        windowType: KWinComponents.WindowFilterModel.Normal | KWinComponents.WindowFilterModel.Dialog
-                                        windowModel: KWinComponents.WindowModel {}
+                                    Kirigami.ShadowedRectangle {
+                                        anchors.fill: parent
+                                        radius: 7
+                                        color: "black"
+                                        opacity: effect.gridVal
+                                        shadow.size: 14
+                                        shadow.yOffset: 4
+                                        shadow.color: Qt.rgba(0, 0, 0, 0.4)
                                     }
-                                    delegate: Item {
-                                        id: thumb
-                                        required property var window
-                                        visible: !window.skipTaskbar
-                                        x: (window.x - root.screenGeo.x) * cell.sx
-                                        y: (window.y - root.screenGeo.y) * cell.sy
-                                        width: window.width * cell.sx
-                                        height: window.height * cell.sy
-                                        opacity: effect.dragWindow === window ? 0.35 : window.minimized ? 0.5 : 1
-                                        Accessible.role: Accessible.Button
-                                        Accessible.name: window.caption
 
-                                        KWinComponents.WindowThumbnail {
+                                    Rectangle { id: miniMask; visible: false; anchors.fill: parent; radius: 7; layer.enabled: true }
+                                    Item {
+                                        id: mini
+                                        anchors.fill: parent
+                                        // Static content (background + dim), rendered once; texture sized for the start of the zoom so it stays sharp.
+                                        // The focus cell's sharp desktop (widgets) fades out over the zoom and is not drawn at all once the board has settled.
+                                        opacity: cell.modelData === effect.focusDesktop ? Math.min(1, (1 - effect.geoVal) / 0.15) : 1
+                                        layer.enabled: cell.live
+                                        layer.textureSize: {
+                                            // The focus cell is zoomed up to full screen at the start of the zoom; the others stay small.
+                                            const k = Screen.devicePixelRatio * (cell.modelData === effect.focusDesktop ? Math.max(1, root.screenGeo.width / Math.max(1, width)) : 1);
+                                            return Qt.size(Math.ceil(width * k), Math.ceil(height * k));
+                                        }
+                                        layer.smooth: true
+                                        layer.effect: MultiEffect { maskEnabled: true; maskSource: miniMask }
+                                        Loader {
+                                            id: cellBgL
                                             anchors.fill: parent
-                                            client: thumb.window
+                                            // Loaded only while something draws from it: the zoom, or the blur still to be captured.
+                                            active: cell.live && ((cell.wp === "" && cell.goneFor !== effect.selected)
+                                                                  || (cell.modelData === effect.focusDesktop && effect.zoomOn && (effect.geoVal < 1 || !effect.isOpen)))
+                                            sourceComponent: KWinComponents.DesktopBackground {
+                                                activity: effect.selected
+                                                desktop: cell.modelData
+                                                outputName: effect.boardScreen
+                                            }
                                         }
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            color: "transparent"
-                                            border.width: 2
-                                            border.color: Kirigami.Theme.highlightColor
-                                            visible: effect.selectedWindow === thumb.window
-                                        }
-                                        Kirigami.Icon {
-                                            anchors.left: parent.left
-                                            anchors.bottom: parent.bottom
-                                            anchors.margins: Kirigami.Units.smallSpacing
-                                            width: Kirigami.Units.iconSizes.small
-                                            height: width
-                                            source: thumb.window.icon
-                                        }
+
                                         MouseArea {
+                                            id: tileInput
                                             anchors.fill: parent
                                             property point pressAt
+                                            property bool dragged
+                                            property var pressTile: null
+                                            property var hoverWin: null
+                                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                                            hoverEnabled: true
                                             preventStealing: true
-                                            onPressed: mouse => pressAt = Qt.point(mouse.x, mouse.y)
+                                            function tileAt(x, y) {
+                                                for (let i = thumbs.count - 1; i >= 0; i--) {   // last = on top
+                                                    const t = thumbs.itemAt(i);
+                                                    if (t && t.visible && x >= t.x && x < t.x + t.width && y >= t.y && y < t.y + t.height) return t;
+                                                }
+                                                return null;
+                                            }
+                                            onEntered: effect.hoverDesk = cell.modelData
+                                            onExited: {
+                                                if (effect.hoverDesk === cell.modelData) effect.hoverDesk = null;
+                                                if (effect.hoveredWindow === hoverWin) effect.hoverTo(null);
+                                                hoverWin = null;
+                                            }
+                                            onPressed: mouse => { pressAt = Qt.point(mouse.x, mouse.y); dragged = false; pressTile = tileAt(mouse.x, mouse.y); }
                                             onPositionChanged: mouse => {
+                                                if (!(mouse.buttons & Qt.LeftButton)) {
+                                                    if (!effect.isOpen || effect.dragWindow) return;
+                                                    const t = tileAt(mouse.x, mouse.y), w = t ? t.window : null;
+                                                    hoverWin = w;
+                                                    effect.hoverTo(w);
+                                                    return;
+                                                }
+                                                // pressTile dies when the drag springs into another project; the drag goes on.
+                                                if (!pressTile && !effect.dragWindow) return;
                                                 const p = mapToItem(root, mouse.x, mouse.y);
-                                                if (!effect.dragWindow && Math.hypot(mouse.x - pressAt.x, mouse.y - pressAt.y) > 8)
-                                                    effect.startDrag(thumb.window, p);
-                                                if (!effect.dragWindow) return;
-                                                effect.dragPos = p;
-                                                effect.dragAlt = (mouse.modifiers & Qt.AltModifier) !== 0;
-                                                const r = rail.mapFromItem(root, p.x, p.y);
-                                                effect.overTray = r.x >= 0 && r.y >= 0 && r.x <= rail.width && r.y <= rail.height;
-                                                const l = railList.mapFromItem(root, p.x, p.y);
-                                                const item = effect.overTray ? railList.itemAt(l.x + railList.contentX, l.y + railList.contentY) : null;
-                                                effect.hover(item && !item.modelData.create ? item.pid : "");
+                                                if (!effect.dragWindow && !dragged && Math.hypot(mouse.x - pressAt.x, mouse.y - pressAt.y) > 8) {
+                                                    dragged = true;
+                                                    clickTimer.stop();
+                                                    root.dragStart(pressTile, p);
+                                                }
+                                                if (effect.dragWindow) root.dragMove(p, (mouse.modifiers & Qt.ControlModifier) !== 0);
                                             }
                                             onReleased: mouse => {
-                                                if (!effect.dragWindow) return;
-                                                const alt = (mouse.modifiers & Qt.AltModifier) !== 0;
-                                                if (effect.overTray) { effect.drop(alt); return; }
-                                                const g = grid.mapFromItem(root, effect.dragPos.x, effect.dragPos.y);
-                                                const target = grid.childAt(g.x, g.y);
-                                                if (target && target.modelData) effect.dropOnDesktop(target.modelData);
-                                                else effect.cancelDrag();
+                                                if (effect.dragWindow) root.dragEnd(mapToItem(root, mouse.x, mouse.y), (mouse.modifiers & Qt.ControlModifier) !== 0);
                                             }
-                                            onClicked: effect.selectedWindow = thumb.window
-                                            onDoubleClicked: effect.switchTo(effect.selected, cell.modelData, thumb.window)
+                                            onCanceled: if (effect.dragWindow) root.dragCancel()
+                                            onClicked: mouse => {
+                                                const t = tileAt(mouse.x, mouse.y);
+                                                if (mouse.button === Qt.MiddleButton) {
+                                                    if (!t) return;
+                                                    if (mouse.modifiers & Qt.ControlModifier) effect.closeWin(t.window);
+                                                    else effect.removeHere(t.window, effect.selected, cell.modelData);
+                                                } else if (dragged) {
+                                                    return;
+                                                } else if (t) {
+                                                    clickTimer.desk = cell.modelData;
+                                                    clickTimer.win = t.window;
+                                                    clickTimer.restart();
+                                                } else effect.switchTo(effect.selected, cell.modelData);
+                                            }
+                                            onDoubleClicked: mouse => {
+                                                const t = tileAt(mouse.x, mouse.y);
+                                                if (mouse.button !== Qt.LeftButton || !t) return;
+                                                clickTimer.stop();
+                                                effect.toggleAllDesktops(t.window, effect.selected, cell.modelData);
+                                            }
+                                        }
+                                    }
+
+                                    // Blurred copy of the desktop, rendered once at cell size and crossfaded over the sharp one:
+                                    // the focus cell starts the zoom sharp and blurs in with geoVal, the others are always blurred.
+                                    Item {
+                                        anchors.fill: parent
+                                        opacity: cell.modelData === effect.focusDesktop ? effect.geoVal : 1
+                                        visible: opacity > 0
+                                        layer.enabled: visible
+                                        layer.textureSize: Qt.size(Math.ceil(width / 2), Math.ceil(height / 2))   // soft anyway: half resolution
+                                        layer.smooth: true
+                                        layer.effect: MultiEffect { maskEnabled: true; maskSource: miniMask }
+                                        ShaderEffect { anchors.fill: parent; visible: cell.wp !== ""; property variant source: effect.wallSrcs[effect.selected] || null }
+                                        // No wallpaper image known: the blurred live desktop is captured once, then unloaded (a live DesktopBackground re-renders the board every frame).
+                                        ShaderEffectSource { id: cellLive; visible: false; anchors.fill: parent; sourceItem: cellBgL.item; live: cell.stillFor !== effect.selected }
+                                        ShaderEffectSource { id: cellHeld; visible: false; anchors.fill: parent; sourceItem: cellLive; live: cell.heldFor !== effect.selected }
+                                        MultiEffect {
+                                            anchors.fill: parent
+                                            visible: cell.wp === ""
+                                            source: cellHeld
+                                            blurEnabled: true
+                                            blur: 1.0
+                                            blurMax: 32
+                                            scale: 1.1
+                                        }
+                                        Timer {
+                                            running: cell.wp === "" && cell.goneFor !== effect.selected && cellBgL.item !== null && !effect.zooming && effect.geoVal >= 1 && effect.isOpen && !root.sliding
+                                            interval: cell.stillFor !== effect.selected ? 500 + cell.index * 40 : 150
+                                            onTriggered: { const p = effect.selected; if (cell.stillFor !== p) cell.stillFor = p; else if (cell.heldFor !== p) cell.heldFor = p; else cell.goneFor = p; }
+                                        }
+                                    }
+
+                                    // Dim and drop tint change every frame, so they sit outside the cached layer.
+                                    Kirigami.ShadowedRectangle { anchors.fill: parent; radius: 7; color: Qt.rgba(0, 0, 0, 0.45 * effect.gridVal) }
+                                    Kirigami.ShadowedRectangle {
+                                        anchors.fill: parent
+                                        radius: 7
+                                        visible: cell.drop
+                                        color: Qt.rgba(95 / 255, 168 / 255, 232 / 255, 0.18)
+                                    }
+
+                                    // Window thumbnails live outside the masked cell layer (they never reach its corners).
+                                    Item {
+                                        anchors.fill: mini
+                                        clip: true
+                                        Repeater {
+                                            id: thumbs
+                                            model: cell.wins
+                                            delegate: Item {
+                                                id: thumb
+                                                required property var modelData
+                                                required property int index
+                                                readonly property var window: modelData
+                                                readonly property var rc: cell.rects[index]
+                                                readonly property real g: effect.geoVal
+                                                readonly property bool lifted: effect.dragWindow === window
+                                                readonly property bool isLit: effect.lit === window
+                                                readonly property bool isSel: isLit || effect.selectedWindow === window
+                                                readonly property var dks: effect.desksIn(window, effect.selected)
+                                                readonly property var others: effect.projectsOf(window).filter(p => p !== effect.selected)
+                                                x: rc ? (window.x - root.screenGeo.x) * cell.sx * (1 - g) + rc.x * g : 0
+                                                y: rc ? (window.y - root.screenGeo.y) * cell.sy * (1 - g) + rc.y * g : 0
+                                                width: rc ? window.width * cell.sx * (1 - g) + rc.w * g : 0
+                                                height: rc ? window.height * cell.sy * (1 - g) + rc.h * g : 0
+                                                // The focus cell is on screen from the first frame; the others build one thumbnail per frame, nearest first, and fade in.
+                                                readonly property bool on: cell.rank === 0 || root.stage >= cell.rank * 4 + index
+                                                opacity: on ? (window.minimized ? 0.5 : 1) : 0
+                                                Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                                                z: isLit ? 3 : 0
+                                                Accessible.role: Accessible.Button
+                                                Accessible.name: window.caption
+
+                                                Loader {
+                                                    anchors.fill: parent
+                                                    visible: !thumb.lifted
+                                                    active: thumb.on
+                                                    sourceComponent: Item {
+                                                        id: vis
+                                                        scale: thumb.isLit ? 1.04 : 1
+                                                        Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+
+                                                        Kirigami.ShadowedRectangle {
+                                                            anchors.fill: parent
+                                                            radius: 5
+                                                            color: "black"
+                                                            opacity: thumb.g
+                                                            shadow.size: 18
+                                                            shadow.yOffset: 6
+                                                            shadow.color: Qt.rgba(0, 0, 0, 0.55)
+                                                        }
+                                                        // Fixed-size content scaled to the animated tile, so the permanent layer (and its mask) renders once, not every frame of the zoom.
+                                                        Item {
+                                                            id: tex
+                                                            width: thumb.rc ? thumb.rc.w : 1
+                                                            height: thumb.rc ? thumb.rc.h : 1
+                                                            visible: root.landTile !== thumb
+                                                            transform: Scale { xScale: thumb.width / tex.width; yScale: thumb.height / tex.height }
+                                                            layer.enabled: true
+                                                            layer.smooth: true
+                                                            // Device resolution times the zoom the focus cell starts from.
+                                                            layer.textureSize: {
+                                                                const k = Screen.devicePixelRatio * (cell.modelData === effect.focusDesktop ? Math.max(1, root.screenGeo.width / Math.max(1, cell.width)) : 1);
+                                                                return Qt.size(Math.ceil(width * k), Math.ceil(height * k));
+                                                            }
+                                                            layer.effect: MultiEffect { maskEnabled: true; maskSource: thumbMask }
+                                                            Rectangle { id: thumbMask; visible: false; anchors.fill: parent; radius: 5; layer.enabled: true }
+                                                            KWinComponents.WindowThumbnail {
+                                                                anchors.fill: parent
+                                                                client: thumb.window
+                                                            }
+                                                        }
+                                                        Rectangle {
+                                                            anchors.fill: parent
+                                                            radius: 5
+                                                            color: "transparent"
+                                                            opacity: thumb.g
+                                                            border.width: 1
+                                                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                                                        }
+                                                        Rectangle {
+                                                            anchors.fill: parent
+                                                            anchors.margins: -2.5
+                                                            radius: 7.5
+                                                            color: "transparent"
+                                                            visible: opacity > 0
+                                                            opacity: thumb.isSel ? thumb.g : 0
+                                                            Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                                            border.width: 2.5
+                                                            border.color: effect.acc
+                                                        }
+                                                        Kirigami.Icon {
+                                                            x: 4; y: 4
+                                                            width: 16; height: 16
+                                                            visible: root.landTile !== thumb
+                                                            source: thumb.window.icon
+                                                            opacity: thumb.g
+                                                        }
+                                                        Rectangle {
+                                                            visible: thumb.dks.length > 1 && root.landTile !== thumb
+                                                            x: 24; y: 4
+                                                            height: 16
+                                                            width: pinLabel.implicitWidth + 10
+                                                            radius: 4
+                                                            color: effect.acc
+                                                            opacity: thumb.g
+                                                            Text {
+                                                                id: pinLabel
+                                                                anchors.centerIn: parent
+                                                                font.family: "Noto Sans"
+                                                                font.pointSize: 7.125
+                                                                font.bold: true
+                                                                font.letterSpacing: 0.38
+                                                                font.capitalization: Font.AllUppercase
+                                                                color: "#0b1420"
+                                                                text: thumb.dks.length === KWinComponents.Workspace.desktops.length ? "all" : "×" + thumb.dks.length
+                                                            }
+                                                        }
+                                                        Rectangle {
+                                                            visible: thumb.others.length > 0 && root.landTile !== thumb
+                                                            anchors.right: parent.right
+                                                            anchors.bottom: parent.bottom
+                                                            anchors.margins: 4
+                                                            width: alsoRow.width + 6
+                                                            height: 13
+                                                            radius: 6
+                                                            color: Qt.rgba(10 / 255, 12 / 255, 18 / 255, 0.7)
+                                                            opacity: thumb.g
+                                                            Row {
+                                                                id: alsoRow
+                                                                anchors.centerIn: parent
+                                                                spacing: 2
+                                                                Repeater {
+                                                                    model: thumb.others
+                                                                    delegate: Rectangle { required property string modelData; width: 7; height: 7; radius: 3.5; color: effect.accent(modelData) }
+                                                                }
+                                                            }
+                                                        }
+                                                        Rectangle {
+                                                            visible: thumb.isSel
+                                                            anchors.horizontalCenter: parent.horizontalCenter
+                                                            y: parent.height + 5
+                                                            width: capLabel.implicitWidth + 14
+                                                            height: 11 + 6
+                                                            radius: 5
+                                                            color: Qt.rgba(10 / 255, 12 / 255, 18 / 255, 0.88)
+                                                            Text {
+                                                                id: capLabel
+                                                                anchors.centerIn: parent
+                                                                font.family: "Noto Sans"
+                                                                font.pixelSize: 11
+                                                                color: effect.ink
+                                                                text: thumb.window.caption
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Loader {
+                                                    anchors.fill: parent
+                                                    active: thumb.lifted
+                                                    sourceComponent: Shape {
+                                                        ShapePath {
+                                                            strokeColor: Qt.rgba(1, 1, 1, 0.32)
+                                                            strokeWidth: 1.5
+                                                            strokeStyle: ShapePath.DashLine
+                                                            dashPattern: [4, 3]
+                                                            fillColor: "transparent"
+                                                            startX: 1; startY: 1
+                                                            PathLine { x: thumb.width - 1; y: 1 }
+                                                            PathLine { x: thumb.width - 1; y: thumb.height - 1 }
+                                                            PathLine { x: 1; y: thumb.height - 1 }
+                                                            PathLine { x: 1; y: 1 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: -2
+                                        radius: 9
+                                        color: "transparent"
+                                        visible: cell.current || cell.drop
+                                        opacity: effect.gridVal
+                                        border.width: 2
+                                        border.color: effect.acc
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: -5
+                                        radius: 12
+                                        color: "transparent"
+                                        visible: cell.kbd
+                                        opacity: effect.gridVal
+                                        border.width: 3
+                                        border.color: Qt.rgba(95 / 255, 168 / 255, 232 / 255, 0.5)
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: -2
+                                        radius: 9
+                                        color: "transparent"
+                                        visible: cell.kbd
+                                        opacity: effect.gridVal
+                                        border.width: 2
+                                        border.color: "white"
+                                    }
+                                    Rectangle {
+                                        x: 6
+                                        y: parent.height - height - 5
+                                        width: numLabel.implicitWidth + 12
+                                        height: 10.5 + 6
+                                        radius: 4
+                                        color: Qt.rgba(10 / 255, 12 / 255, 18 / 255, 0.62)
+                                        opacity: effect.gridVal * effect.gridVal
+                                        Text {
+                                            id: numLabel
+                                            anchors.centerIn: parent
+                                            font.family: "Noto Sans"
+                                            font.pointSize: 7.875
+                                            font.weight: Font.DemiBold
+                                            color: effect.mute
+                                            text: (cell.index + 1) + (cell.current ? " · here" : "")
                                         }
                                     }
                                 }
-                                }
-                                PC3.Label {
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    anchors.margins: Kirigami.Units.smallSpacing
-                                    opacity: 0.7
-                                    text: cell.modelData.name
-                                }
                             }
                         }
-                    }
-                }
 
-                // --- Selected window ---------------------------------------
-                Rectangle {
-                    id: windowPanel
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 15
-                    Layout.fillHeight: true
-                    radius: Kirigami.Units.cornerRadius
-                    color: Kirigami.Theme.alternateBackgroundColor
-                    border.width: effect.windowFocus ? 2 : 1
-                    border.color: effect.windowFocus ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.15)
-                    property int index: 0
-                    readonly property var choices: KWinComponents.Workspace.activities.concat(["*"])
-
-                    function handleKey(event) {
-                        const w = effect.selectedWindow;
-                        if (!w) return;
-                        const n = choices.length;
-                        index = Math.min(index, n - 1);
-                        if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
-                            index = (index + (event.key === Qt.Key_Down ? 1 : n - 1)) % n;
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            const c = choices[index];
-                            c === "*" ? effect.toggleEverywhere(w) : effect.toggleIn(w, c);
-                            event.accepted = true;
-                        }
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: Kirigami.Units.largeSpacing
-                        spacing: Kirigami.Units.smallSpacing
-
-                        PC3.Label {
-                            opacity: 0.7
-                            text: "Window"
-                        }
-                        RowLayout {
-                            visible: effect.selectedWindow !== null
-                            Kirigami.Icon {
-                                source: effect.selectedWindow ? effect.selectedWindow.icon : ""
-                                implicitWidth: Kirigami.Units.iconSizes.medium
-                                implicitHeight: implicitWidth
-                            }
-                            PC3.Label {
-                                Layout.fillWidth: true
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                                font.bold: true
-                                text: effect.selectedWindow ? effect.selectedWindow.caption : ""
-                            }
-                        }
-                        PC3.Label {
-                            visible: effect.selectedWindow === null
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            opacity: 0.7
-                            text: "Click a window in the grid, or open the board with Meta+Shift+Space."
-                        }
-                        PC3.Label {
-                            visible: effect.selectedWindow !== null
-                            opacity: 0.7
-                            text: "Shows in · Tab, then Space"
-                        }
-                        Repeater {
-                            model: effect.selectedWindow ? windowPanel.choices : []
-                            delegate: PC3.CheckBox {
-                                required property string modelData
-                                required property int index
-                                Layout.fillWidth: true
-                                readonly property var w: effect.selectedWindow
-                                text: modelData === "*" ? "Every project (Meta+Shift+X)" : effect.name(modelData)
-                                checked: w && (modelData === "*" ? w.activities.length === 0 : w.activities.indexOf(modelData) !== -1)
-                                font.bold: effect.windowFocus && index === windowPanel.index
-                                focusPolicy: Qt.NoFocus
-                                Accessible.name: text + (checked ? ", shown" : ", not shown")
-                                onClicked: {
-                                    modelData === "*" ? effect.toggleEverywhere(w) : effect.toggleIn(w, modelData);
-                                    checked = Qt.binding(() => w && (modelData === "*" ? w.activities.length === 0 : w.activities.indexOf(modelData) !== -1));
-                                }
-                            }
-                        }
-                        Item { Layout.fillHeight: true }
-                        PC3.Label {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            opacity: 0.7
-                            text: "Enter go · F2 rename · Del delete · Tab window panel · Ctrl+Z undo · Esc close"
+                        // Frozen outgoing grid (see root.pick); stays visible at ~0 opacity so scheduleUpdate renders it.
+                        ShaderEffectSource {
+                            id: gridSnap
+                            anchors.fill: parent
+                            sourceItem: grid
+                            live: false
+                            opacity: 0.001
+                            textureSize: Qt.size(Math.max(1, width * Screen.devicePixelRatio), Math.max(1, height * Screen.devicePixelRatio))
+                            transform: Translate { id: gridOldTr }
                         }
                     }
                 }
             }
 
-            // Drag ghost.
+            // Drag tip, centred over the board.
             Rectangle {
                 visible: effect.dragWindow !== null
-                x: effect.dragPos.x + Kirigami.Units.largeSpacing
-                y: effect.dragPos.y + Kirigami.Units.largeSpacing
-                width: ghostRow.implicitWidth + Kirigami.Units.largeSpacing * 2
-                height: ghostRow.implicitHeight + Kirigami.Units.largeSpacing
-                radius: Kirigami.Units.cornerRadius
-                color: Kirigami.Theme.backgroundColor
-                border.color: Kirigami.Theme.highlightColor
-                RowLayout {
-                    id: ghostRow
+                x: root.width / 2 + 92 - width / 2
+                y: 64
+                z: 5
+                width: tipText.implicitWidth + 28
+                height: tipText.implicitHeight + 14
+                radius: 10
+                color: Qt.rgba(12 / 255, 14 / 255, 20 / 255, 0.9)
+                Text {
+                    id: tipText
                     anchors.centerIn: parent
-                    Kirigami.Icon {
-                        source: effect.dragWindow ? effect.dragWindow.icon : ""
-                        implicitWidth: Kirigami.Units.iconSizes.small
-                        implicitHeight: implicitWidth
+                    textFormat: Text.StyledText
+                    font.family: "Noto Sans"
+                    font.pixelSize: 13
+                    color: effect.mute
+                    text: root.dragTip.replace(/<b>/g, "<b><font color=\"#eef1f6\">").replace(/<\/b>/g, "</font></b>")
+                }
+            }
+
+            // --- Projects rail: one card per project, each a mini 3x3 of its desktops
+            Item {
+                id: rail
+                x: 12
+                y: 12
+                width: 172
+                height: root.height - 12 - 38
+                opacity: effect.gridVal
+
+                ListView {
+                    id: railList
+                    anchors.fill: parent
+                    anchors.leftMargin: 4
+                    anchors.rightMargin: 8
+                    anchors.topMargin: 4
+                    anchors.bottomMargin: 4
+                    clip: true
+                    spacing: 12
+                    model: root.projectRows
+                    currentIndex: effect.railIndex
+                    Accessible.role: Accessible.List
+                    Accessible.name: "Projects"
+
+                    // The selection ring: glides to the new card instead of jumping (fades when motion is reduced).
+                    Rectangle {
+                        id: railRing
+                        readonly property Item cur: railList.currentItem
+                        z: 2
+                        x: -2
+                        y: cur ? cur.y - 2 : 0
+                        width: railList.width + 4
+                        height: cur ? cur.cardH + 4 : 0
+                        radius: 11
+                        color: "transparent"
+                        border.width: 2
+                        border.color: effect.acc
+                        visible: cur !== null && !cur.modelData.create && effect.lit === null
+                        Behavior on y {
+                            enabled: root.stage >= root.cellSteps && !effect.zooming && !root.reduced
+                            NumberAnimation { duration: 140; easing.type: Easing.BezierSpline; easing.bezierCurve: slideAnim.ez }
+                        }
+                        onYChanged: if (root.reduced && root.stage >= root.cellSteps && !effect.zooming) ringFade.restart()
+                        NumberAnimation { id: ringFade; target: railRing; property: "opacity"; from: 0; to: 1; duration: 120 }
                     }
-                    PC3.Label { text: effect.dragWindow ? effect.dragWindow.caption : "" ; elide: Text.ElideRight; Layout.maximumWidth: Kirigami.Units.gridUnit * 14 }
-                    PC3.Label {
-                        font.bold: true
-                        text: effect.picked.length ? (effect.dragAlt ? "→ move to " : "+ ") + effect.picked.length + " project" + (effect.picked.length > 1 ? "s" : "") : ""
+
+                    footer: Item {
+                        width: railList.width
+                        height: effect.query ? 0 : newCol.implicitHeight + 12
+                        visible: !effect.query
+                        opacity: newHover.hovered ? 0.85 : 0.55
+                        HoverHandler { id: newHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: { search.forceActiveFocus(); effect.say("Type a name in the search to create a project"); }
+                        }
+                        Column {
+                            id: newCol
+                            y: 12
+                            width: parent.width
+                            spacing: 7
+                            Rectangle {
+                                width: parent.width
+                                height: width * 10 / 16
+                                radius: 9
+                                color: "transparent"
+                                border.width: 1.5
+                                border.color: Qt.rgba(1, 1, 1, 0.14)
+                                Text { anchors.centerIn: parent; font.family: "Noto Sans"; font.pixelSize: 24; color: effect.faint; text: "+" }
+                            }
+                            Text { font.family: "Noto Sans"; font.pixelSize: 12; font.weight: Font.DemiBold; color: effect.mute; text: "New project" }
+                        }
                     }
+
+                    delegate: Item {
+                        id: row
+                        required property var modelData
+                        required property int index
+                        readonly property string pid: modelData.id
+                        readonly property bool here: !modelData.create && pid === KWinComponents.Workspace.currentActivity
+                        readonly property bool inIt: effect.dragWindow !== null && !modelData.create && effect.shown(effect.dragWindow, pid)
+                        readonly property bool hot: effect.dragWindow !== null && effect.hotP === pid
+                        readonly property bool spring: effect.dragWindow !== null && effect.springP === pid
+                        readonly property bool lit: hot || (effect.dragCtrl && inIt)
+                        readonly property bool cur: index === effect.railIndex
+                        readonly property color accent: effect.accent(pid)
+                        readonly property int cols: Math.max(1, KWinComponents.Workspace.desktopGridWidth)
+                        readonly property int rowsN: Math.max(1, Math.ceil(KWinComponents.Workspace.desktops.length / cols))
+                        readonly property real cardH: width * 10 / 16
+                        readonly property real cellW: (width - 8 - (cols - 1) * 2) / cols
+                        readonly property real cellH: (cardH - 8 - (rowsN - 1) * 2) / rowsN
+                        width: railList.width
+                        height: cardCol.implicitHeight
+                        opacity: effect.lit ? (!modelData.create && effect.shown(effect.lit, pid) ? (cur ? 1 : 0.55) : 0.28)
+                               : effect.dragWindow ? (hot ? 1 : 0.8)
+                               : cur ? 1 : rowHover.hovered ? 0.85 : 0.55
+                        Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                        readonly property Item card: card
+                        function miniCell(did) {
+                            for (let i = 0; i < miniGrid.children.length; i++) {
+                                const c = miniGrid.children[i];
+                                if (c.modelData && c.modelData.id === did) return c;
+                            }
+                            return null;
+                        }
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: modelData.create ? "Create " + effect.query.trim()
+                                       : effect.name(pid) + (here ? ", current project" : "") + ", " + effect.windowsIn(pid).length + " windows"
+
+                        HoverHandler {
+                            id: rowHover
+                            onHoveredChanged: if (hovered && !row.modelData.create && row.pid !== effect.selected && !effect.dragWindow) pickTimer.restart(); else pickTimer.stop()
+                        }
+                        Timer {
+                            id: pickTimer
+                            interval: 40
+                            onTriggered: if (!effect.dragWindow) { effect.railIndex = row.index; root.pick(row.pid); }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            z: -1
+                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                            onClicked: mouse => {
+                                effect.railIndex = row.index;
+                                if (mouse.button === Qt.MiddleButton) { if (!row.modelData.create) effect.askDelete(row.pid); }
+                                else if (row.modelData.create) effect.create(effect.query);
+                                else root.pick(row.pid);
+                            }
+                            onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton && !row.modelData.create) effect.switchTo(row.pid); }
+                        }
+
+                        ColumnLayout {
+                            id: cardCol
+                            width: parent.width
+                            spacing: 7
+                            transform: Translate { x: row.hot ? 4 : 0; Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } } }
+
+                            Rectangle {
+                                id: card
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: row.cardH
+                                radius: 9
+                                color: row.modelData.create ? "transparent" : Qt.rgba(22 / 255, 25 / 255, 33 / 255, 0.75)
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: row.modelData.create
+                                    font.family: "Noto Sans"
+                                    font.pixelSize: 24
+                                    color: row.cur ? effect.ink : effect.faint
+                                    text: "+"
+                                }
+                                Grid {
+                                    id: miniGrid
+                                    x: 4
+                                    y: 4
+                                    columns: row.cols
+                                    spacing: 2
+                                    Repeater {
+                                        model: row.modelData.create ? [] : KWinComponents.Workspace.desktops
+                                        delegate: Item {
+                                            id: mc
+                                            required property var modelData
+                                            required property int index
+                                            readonly property var wins: on ? effect.deskWindows(row.pid, modelData.id) : []
+                                            readonly property var rects: effect.layoutRects(wins, width, height, 0.12, 0.08, 0.06)
+                                            width: row.cellW
+                                            height: row.cellH
+                                            // Built one per frame after the cells (see root.stage), fading in.
+                                            readonly property bool on: root.stage >= root.cellSteps + root.nd * row.index + index
+                                            readonly property string wp: effect.wallpapers[row.pid] || ""
+                                            property string stillFor: ""   // project whose live desktop is captured / held / unloaded
+                                            property string heldFor: ""
+                                            property string goneFor: ""
+                                            layer.enabled: on
+                                            layer.effect: MultiEffect { maskEnabled: true; maskSource: mcMask }
+                                            Rectangle { id: mcMask; visible: false; anchors.fill: parent; radius: 2; layer.enabled: mc.on }
+                                            opacity: on ? (effect.lacks(row.pid, modelData.id) ? 0.3 : 1) : 0
+                                            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                                            Loader {
+                                                anchors.fill: parent
+                                                active: mc.on
+                                                sourceComponent: Item {
+                                                    ShaderEffect { anchors.fill: parent; visible: mc.wp !== ""; property variant source: effect.wallSrcs[row.pid] || null }
+                                                    // The blurred live desktop is captured once (a 49 px blur shows no live widgets), then the desktop is unloaded:
+                                                    // a live DesktopBackground re-renders the board every frame.
+                                                    Loader {
+                                                        id: mcBgL
+                                                        anchors.fill: parent
+                                                        visible: false
+                                                        active: mc.wp === "" && mc.goneFor !== row.pid
+                                                        sourceComponent: KWinComponents.DesktopBackground {
+                                                            activity: row.pid
+                                                            desktop: mc.modelData
+                                                            outputName: effect.boardScreen
+                                                        }
+                                                    }
+                                                    // Two hops: the second texture keeps the picture once the first one loses its source.
+                                                    ShaderEffectSource { id: mcLive; visible: false; anchors.fill: parent; sourceItem: mcBgL.item; live: mc.stillFor !== row.pid }
+                                                    ShaderEffectSource { id: mcHeld; visible: false; anchors.fill: parent; sourceItem: mcLive; live: mc.heldFor !== row.pid }
+                                                    MultiEffect { anchors.fill: parent; visible: mc.wp === ""; source: mcHeld; blurEnabled: true; blur: 1.0; blurMax: 8; scale: 1.1 }
+                                                    Timer {
+                                                        running: mc.wp === "" && mc.goneFor !== row.pid && mcBgL.item !== null && effect.isOpen && !effect.zooming && !root.sliding
+                                                        interval: mc.stillFor !== row.pid ? 600 + (row.index * root.nd + mc.index) * 25 : 150
+                                                        onTriggered: { if (mc.stillFor !== row.pid) mc.stillFor = row.pid; else if (mc.heldFor !== row.pid) mc.heldFor = row.pid; else mc.goneFor = row.pid; }
+                                                    }
+                                                    Rectangle { anchors.fill: parent; color: Qt.rgba(0, 0, 0, 0.45) }
+                                                    Repeater {
+                                                        model: mc.wins
+                                                        delegate: Item {
+                                                            id: mt
+                                                            required property var modelData
+                                                            required property int index
+                                                            readonly property var window: modelData
+                                                            readonly property var rc: mc.rects[index]
+                                                            x: rc ? rc.x : 0
+                                                            y: rc ? rc.y : 0
+                                                            width: rc ? rc.w : 0
+                                                            height: rc ? rc.h : 0
+                                                            KWinComponents.WindowThumbnail {
+                                                                anchors.fill: parent
+                                                                client: mt.window
+                                                            }
+                                                        }
+                                                    }
+                                                    Rectangle {
+                                                        anchors.fill: parent
+                                                        radius: 2
+                                                        color: "transparent"
+                                                        border.width: 1.5
+                                                        border.color: effect.acc
+                                                        visible: effect.lit !== null && !effect.lacks(row.pid, mc.modelData.id)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: row.modelData.create ? 0 : -(border.width)
+                                    radius: row.modelData.create ? 9 : 9 + border.width
+                                    color: "transparent"
+                                    visible: row.modelData.create || (row.cur && effect.lit !== null) || row.lit || (effect.lit !== null && effect.shown(effect.lit, row.pid))   // the plain selection ring is railRing
+                                    border.width: effect.lit !== null && !row.lit ? (row.cur ? 2.5 : 1.5) : 2
+                                    border.color: row.modelData.create && !row.cur ? Qt.rgba(1, 1, 1, 0.14) : effect.acc
+                                }
+                                Rectangle {
+                                    id: springFill
+                                    property real k: 0
+                                    visible: row.spring
+                                    anchors.fill: parent
+                                    anchors.margins: -3 * k
+                                    radius: 9 + 3 * k
+                                    color: Qt.rgba(95 / 255, 168 / 255, 232 / 255, 0.18 * k)
+                                    border.width: 3 * k
+                                    border.color: effect.acc
+                                    NumberAnimation on k { running: row.spring; from: 0; to: 1; duration: 450 }
+                                }
+                                Rectangle {
+                                    visible: effect.dragWindow !== null && row.lit
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.rightMargin: -6
+                                    anchors.topMargin: -6
+                                    width: 20; height: 20; radius: 10
+                                    color: effect.acc
+                                    Text { anchors.centerIn: parent; font.family: "Noto Sans"; font.pixelSize: 12; font.bold: true; color: "#0b1420"; text: "✓" }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Rectangle {
+                                    visible: !row.modelData.create
+                                    implicitWidth: 10
+                                    implicitHeight: 10
+                                    radius: 5
+                                    color: row.accent
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    font.family: "Noto Sans"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    color: row.cur ? effect.ink : effect.mute
+                                    text: row.modelData.create ? "Create “" + effect.query.trim() + "”" : effect.name(row.pid)
+                                }
+                                Text {
+                                    visible: !row.modelData.create
+                                    font.family: "Noto Sans"
+                                    font.pixelSize: 10
+                                    color: effect.faint
+                                    text: String(effect.windowsIn(row.pid).length)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Key hints, one line.
+            Item {
+                id: keys
+                x: 184
+                width: root.width - 184
+                height: 17
+                y: root.height - 9 - height
+                clip: true
+                opacity: effect.gridVal
+                Row {
+                    id: keyBar
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 12
+                    readonly property var focusHints: [
+                        ["Tab", "next window"], ["1–9", "move to desktop"], ["0", "all desktops"], ["Enter", "go"],
+                        ["Del", "remove here"], ["Ctrl W", "close all"], ["Esc", "back"]
+                    ]
+                    readonly property var hints: effect.focusedWindow ? focusHints : normalHints
+                    readonly property var normalHints: [
+                        ["↑↓", "projects"], ["→←", "desktops"], ["Tab", "windows"], ["", "drag move"], ["Ctrl", "+drag add"],
+                        ["", "click go"], ["", "dbl-click all desks"], ["", "mid-click remove"], ["Ctrl", "+mid-click close all"],
+                        ["Enter", "go"], ["F2", "rename"], ["Del", "delete"], ["Ctrl Z", "undo"], ["Esc", "close"]
+                    ]
+                    Repeater {
+                        model: keyBar.hints
+                        delegate: Row {
+                            required property var modelData
+                            spacing: 3
+                            height: 17
+                            Rectangle {
+                                visible: modelData[0] !== ""
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: kbdLabel.implicitWidth + 12
+                                height: 10.5 + 6
+                                radius: 4
+                                color: Qt.rgba(1, 1, 1, 0.1)
+                                Text {
+                                    id: kbdLabel
+                                    anchors.centerIn: parent
+                                    font.family: "Noto Sans Mono"
+                                    font.pointSize: 7.875
+                                    font.weight: Font.DemiBold
+                                    color: effect.mute
+                                    text: modelData[0]
+                                }
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                font.family: "Noto Sans"
+                                font.pointSize: 8.625
+                                color: effect.faint
+                                text: modelData[1]
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Threads: faint for every linked window, solid for the hovered one.
+            Canvas {
+                id: threads
+                anchors.fill: parent
+                visible: root.stage >= root.cellSteps   // a full-screen canvas costs a long frame; the threads only show once the zoom has settled
+                onVisibleChanged: if (visible) requestPaint()
+                opacity: effect.zooming || root.sliding ? 0 : 1
+                renderStrategy: Canvas.Immediate    // threaded would trail the zoom by a frame
+                onPaint: {
+                    const ctx = getContext("2d");
+                    ctx.clearRect(0, 0, width, height);
+                    if (effect.zooming || root.sliding || effect.gridVal <= 0 || effect.dragWindow) return;
+                    const hw = effect.lit;
+                    if (hw) { if (effect.linked(hw)) root.drawLinks(ctx, hw, 1); return; }
+                    for (const w of Array.from(KWinComponents.Workspace.windows))
+                        if (effect.boardWindow(w) && effect.linked(w)) root.drawLinks(ctx, w, 0.18);
+                }
+                Connections {
+                    target: effect
+                    function onZoomingChanged() { threads.requestPaint(); }
+                    function onLitChanged() { threads.requestPaint(); }
+                    function onPlacementChanged() { threads.requestPaint(); }
+                    function onSelectedChanged() { threads.requestPaint(); }
+                    function onDragWindowChanged() { threads.requestPaint(); }
+                }
+                // Outside changes (windows moved or resized elsewhere) still repaint; an unchanged board does not.
+                property string sig: ""
+                Timer {
+                    interval: 250; repeat: true; running: effect.isOpen
+                    onTriggered: {
+                        const s = Array.from(KWinComponents.Workspace.windows, w => w.internalId + ":" + w.x + "," + w.y + "," + w.width + "," + w.height + ":" + effect.deskIds(w).join() + ":" + w.activities.join()).join("|");
+                        if (s === threads.sig) return;
+                        threads.sig = s;
+                        threads.requestPaint();
+                    }
+                }
+            }
+
+            // root.land flies it into its new slot (or home).
+            Item {
+                id: ghost
+                visible: root.ghostOn
+                z: 50
+                width: root.ghostW
+                height: root.ghostH
+                x: root.gx - width / 2
+                y: root.gy - height / 2
+                scale: root.gs
+                rotation: root.gr
+                opacity: root.gop
+                transformOrigin: Item.Center
+                Kirigami.ShadowedRectangle {
+                    anchors.fill: parent
+                    radius: 7
+                    color: "black"
+                    shadow.size: 60
+                    shadow.yOffset: effect.dragWindow !== null ? 28 : 6
+                    shadow.color: Qt.rgba(0, 0, 0, effect.dragWindow !== null ? 0.75 : 0.5)
+                }
+                Rectangle { id: ghostMask; visible: false; anchors.fill: parent; radius: 7; layer.enabled: true }
+                Loader {
+                    anchors.fill: parent
+                    layer.enabled: true
+                    layer.effect: MultiEffect { maskEnabled: true; maskSource: ghostMask }
+                    active: root.ghostWindow !== null
+                    sourceComponent: KWinComponents.WindowThumbnail { client: root.ghostWindow }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: effect.dragWindow !== null ? -2 : -1.5
+                    radius: 8
+                    color: "transparent"
+                    border.width: effect.dragWindow !== null ? 2 : 1.5
+                    border.color: effect.dragWindow !== null ? effect.acc : Qt.rgba(1, 1, 1, 0.5)
                 }
             }
 
