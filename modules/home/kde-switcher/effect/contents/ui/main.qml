@@ -426,21 +426,17 @@ KWinComponents.SceneEffect {
         else w.desktops = all.filter(d => ids.indexOf(d.id) !== -1);
     }
     // map: { activity: [desktop ids] }. An entry only exists while the desktops differ.
+    // A window in every project ([], so also in future ones: Slack, Meta+Shift+X) keeps
+    // that while the map still covers every project, instead of a fixed list of today's.
     function setPlacement(w, map) {
         const acts = Object.keys(map), key = String(w.internalId), p = Object.assign({}, placement);
         const ids = map[KWinComponents.Workspace.currentActivity] || map[acts[0]];
         const same = acts.every(a => map[a].slice().sort().join() === map[acts[0]].slice().sort().join());
-        w.activities = acts;
+        const everywhere = w.activities.length === 0 && KWinComponents.Workspace.activities.every(a => acts.indexOf(a) !== -1);
+        w.activities = everywhere ? [] : acts;
         setDesks(w, ids);
         if (same) delete p[key]; else p[key] = map;
         placement = p;
-    }
-    function setActivities(w, list, text) {
-        remember(w);
-        const old = placement[String(w.internalId)] || {}, cur = deskIds(w), m = {};
-        for (const a of list.length ? list : KWinComponents.Workspace.activities) m[a] = old[a] || cur;   // new projects get its current desktops
-        setPlacement(w, m);
-        say(text);
     }
     function remember(w) {
         const m = placement[String(w.internalId)];
