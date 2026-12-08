@@ -183,6 +183,61 @@ Item {
         }
     }
 
+    // A 3-finger swipe slides desktops while the fingers move, but currentDesktopChanged
+    // only fires on release: hold the windows on both this desktop and the one swiped
+    // toward from the first move. Fingers left = desktop on the right (content follows).
+    function preHold(dx, dy) {
+        const ds = Array.from(Workspace.desktops), cw = Workspace.desktopGridWidth;
+        const cur = Workspace.currentDesktop, i = ds.indexOf(cur);
+        const col = i % cw + dx, j = (Math.floor(i / cw) + dy) * cw + col;
+        if (col < 0 || col >= cw || j < 0 || j >= ds.length) return;   // shortcut: no wrap-around, KWin's default
+        const to = ds[j];
+        for (const w of Array.from(Workspace.windows)) {
+            if (!w.normalWindow || w.onAllDesktops || held.has(w)) continue;
+            if (w.desktops.indexOf(cur) === -1 || w.desktops.indexOf(to) === -1) continue;
+            held.set(w, Array.from(w.desktops));
+            w.onAllDesktops = true;
+        }
+        holdTimer.stop();   // a slow swipe must not be restored mid-way
+    }
+    component HoldSwipe: SwipeGestureHandler {
+        property int dx
+        property int dy
+        property bool started: false
+        fingerCount: 3
+        deviceType: SwipeGestureHandler.Device.Touchpad
+        onProgressChanged: if (!started && progress > 0) { started = true; root.preHold(dx, dy); }
+        onActivated: { started = false; holdTimer.restart(); }
+        onCancelled: { started = false; holdTimer.restart(); }
+    }
+    HoldSwipe { direction: SwipeGestureHandler.Direction.Left; dx: 1 }
+    HoldSwipe { direction: SwipeGestureHandler.Direction.Right; dx: -1 }
+    HoldSwipe { direction: SwipeGestureHandler.Direction.Up; dy: 1 }
+    HoldSwipe { direction: SwipeGestureHandler.Direction.Down; dy: -1 }
+
+    // Chrome on Wayland draws only when KWin reports its last frame shown, and a window in
+    // another activity is never shown: its tab's picture-in-picture stutters. While a PiP is
+    // open, a 1 px near-transparent thumbnail of each hidden Chrome window keeps it shown.
+    readonly property bool pipOpen: Array.from(Workspace.windows).some(w => w.caption === "Picture-in-picture")
+    Instantiator {
+        model: Workspace.windows
+        delegate: Window {
+            id: keep
+            required property var modelData
+            flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
+                   | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+            color: "transparent"
+            x: 0
+            y: 0
+            width: 1
+            height: 1
+            visible: root.pipOpen && modelData.normalWindow && modelData.caption !== "Picture-in-picture"
+                     && modelData.resourceClass.toLowerCase().indexOf("chrome") !== -1
+                     && !root.inActivity(modelData, Workspace.currentActivity)
+            WindowThumbnail { anchors.fill: parent; client: keep.modelData; opacity: 0.01 }
+        }
+    }
+
     // One click-through outline per carried window, drawn like KWin's tile outline.
     Instantiator {
         model: root.carried
