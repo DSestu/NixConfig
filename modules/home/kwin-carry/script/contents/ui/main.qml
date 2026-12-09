@@ -39,6 +39,7 @@ Item {
     Component.onCompleted: {
         const windows = Workspace.windows;
         for (let i = 0; i < windows.length; i++) keepEverywhere(windows[i]);
+        refreshPip();
     }
 
     ShortcutHandler {
@@ -92,6 +93,7 @@ Item {
         }
         function onWindowRemoved(w) {
             root.held.delete(w);
+            hideKeep.restart();
         }
     }
 
@@ -150,11 +152,23 @@ Item {
         onTriggered: {
             for (const w of Array.from(Workspace.windows))
                 if (w.caption === root.keepTitle && !w.skipTaskbar) w.skipTaskbar = w.skipSwitcher = w.skipPager = true;
+            root.refreshPip();
         }
     }
-    readonly property bool pipOpen: Array.from(Workspace.windows).some(w => w.caption === "Picture-in-picture")
+    // Workspace.windows has no change signal, so a binding on it never updates after load:
+    // refresh by hand, on the same delayed sweep (window added or removed, title arrived).
+    property bool pipOpen: false
+    property var chromes: []    // Chrome windows other than the PiP, each gets a keep-alive
+    function refreshPip() {
+        const ws = Array.from(Workspace.windows);
+        pipOpen = ws.some(w => w.caption === "Picture-in-picture");
+        const cs = ws.filter(w => w.normalWindow && w.caption !== "Picture-in-picture"
+                                  && String(w.resourceClass).toLowerCase().indexOf("chrome") !== -1);
+        // Reassign only on a real change: a new model rebuilds every keep-alive window.
+        if (cs.length !== chromes.length || cs.some((w, i) => w !== chromes[i])) chromes = cs;
+    }
     Instantiator {
-        model: Workspace.windows
+        model: root.chromes
         delegate: Window {
             id: keep
             title: root.keepTitle
@@ -166,9 +180,7 @@ Item {
             y: 0
             width: 1
             height: 1
-            visible: root.pipOpen && modelData.normalWindow && modelData.caption !== "Picture-in-picture"
-                     && modelData.resourceClass.toLowerCase().indexOf("chrome") !== -1
-                     && !root.inActivity(modelData, Workspace.currentActivity)
+            visible: root.pipOpen && !root.inActivity(modelData, Workspace.currentActivity)
             WindowThumbnail { anchors.fill: parent; client: keep.modelData; opacity: 0.01 }
         }
     }
