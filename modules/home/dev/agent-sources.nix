@@ -198,8 +198,8 @@
     i-have-adhd = {
       owner = "ayghri";
       repo = "i-have-adhd";
-      rev = "e32d02007cdb317887b52327ea66da0cc9c7a319";
-      hash = "sha256-khU2HZcuh6zT1n8dUPbbLC1RtB+Yajmngq3/eOd0Cn4=";
+      rev = "658a9d0ff51e087300d864d8fa3569426337f997";
+      hash = "sha256-CflypQ4xAqRdxFW9/PaPawlDcl1r80Se/qdPxitKbB8=";
       skillsSubpath = "skills";
     };
     logo-design-skill = {
