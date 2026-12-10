@@ -15,6 +15,6 @@
   # moves the `rea` skill pin to this release's `rea-agents-<version>` tag.
   rea-agents = {
     package = "rea-agents";
-    version = "6.4.0";
+    version = "7.0.0";
   };
 }
