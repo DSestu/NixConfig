@@ -17,11 +17,11 @@
 # scripts/dmux-update.sh regenerates it (and both hashes) on every bump.
 buildNpmPackage (finalAttrs: {
   pname = "dmux";
-  version = "5.10.0";
+  version = "5.11.1";
 
   src = fetchurl {
     url = "https://registry.npmjs.org/dmux/-/dmux-${finalAttrs.version}.tgz";
-    hash = "sha256-meJvjTlzA7Ym/Pj6JkfqJXJQa5iWAVrKk+19bGs+xzM=";
+    hash = "sha256-FEXIdktDWFwG2GIFkdN0Imi2aKptLRi2mymz8Qr/d2k=";
   };
 
   # dmux types its pane-bootstrap command into the new pane with `tmux
@@ -53,7 +53,7 @@ buildNpmPackage (finalAttrs: {
     mv package.json.new package.json
   '';
 
-  npmDepsHash = "sha256-EW79zn5jsNgLqUa2ClkdF4N+uWkY3/rnq+ZVMl52Sf4=";
+  npmDepsHash = "sha256-AnaZQMtsftDw3SR5bu2BRavYk+rEJwAWp88Y7xruJhM=";
 
   # dist/ is prebuilt; the package's own `prepack` hook builds a macOS helper
   # bundle and would fail here, hence --ignore-scripts on both steps.
