@@ -25,8 +25,8 @@
     claude-plugins-official = {
       owner = "anthropics";
       repo = "claude-plugins-official";
-      rev = "4f1a475e47fb7cc0cf237586d973cc3d14b2a9c2";
-      hash = "sha256-fjdYikpzZXoMXlagNQ5grVNTaDRzMEuTS4gKWWiiNKM=";
+      rev = "e61d0e293a9f520392c033fe892b1cc964815ab4";
+      hash = "sha256-Kjm4Qv4rudj6hy7Vw0Jmb9uQmOD8Bplo5fiKbgSNX34=";
       plugins = {
         pyright-lsp = {
           version = "1.0.0";
