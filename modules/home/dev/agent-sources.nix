@@ -69,8 +69,8 @@
     ponytail = {
       owner = "DietrichGebert";
       repo = "ponytail";
-      rev = "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10";
-      hash = "sha256-5m6JW3U6EMYUg4YVLh7nRRTWGY3shrFQ0wK0bediVFc=";
+      rev = "14f133a35df6c6e629faaec19135c0aa79d05665";
+      hash = "sha256-d1sCTXWlJdKwUk5BwWA9oWDKb+MFMjPcEmYw3LActIA=";
       plugins = {
         ponytail = {
           version = "4.9.0";
