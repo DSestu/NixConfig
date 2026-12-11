@@ -85,8 +85,8 @@
     diagram-design = {
       owner = "cathrynlavery";
       repo = "diagram-design";
-      rev = "c3865e1ff9fad11172e1fc3316ce6b30112c878e";
-      hash = "sha256-yNPVRJaQJuy8dYh0bpAiPgW4fbloPmnrJEV33Sowdos=";
+      rev = "00d7c9184b119eb91205d659e19917bd97c5720e";
+      hash = "sha256-1Bw4jEr9obY/o8r8ImWYBWQFZEe2b8gDZiPpNs7/Uis=";
       plugins = {
         diagram-design = {
           version = "2.6.18";
