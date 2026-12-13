@@ -126,11 +126,11 @@
     thedotmack = {
       owner = "thedotmack";
       repo = "claude-mem";
-      rev = "15d1e092041cea8bbcff3fcef82d46b1fdb7eb7c";
-      hash = "sha256-IiJWkk+UDZ3Z+EkRce/vmwh3zjRf+Vp+AdyyjqlSe2w=";
+      rev = "d9915f83296dc83f2af309ea5dbd9fcb8fea186c";
+      hash = "sha256-MfZ8+AxN8Jv2K8VIFYcH7pr0q73fMWaN5he5AWTn/NY=";
       plugins = {
         claude-mem = {
-          version = "17.3.1";
+          version = "17.4.0";
           pluginSubpath = "plugin";
           skillsSubpath = "skills";
         };
