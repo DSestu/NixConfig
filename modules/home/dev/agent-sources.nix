@@ -171,8 +171,8 @@
     ui-ux-pro-max-skill = {
       owner = "nextlevelbuilder";
       repo = "ui-ux-pro-max-skill";
-      rev = "9ea32acb021f2a8cc1389cc941f9219c75d16e8e";
-      hash = "sha256-6AHFe3r/ILC9SisNrcOoSUN/bw6yh9Gdss48Dbm3O10=";
+      rev = "dc798091282c826f85948d65968ac75492e62b9d";
+      hash = "sha256-l3i0Suir0ipNDqm6U9JxpfDGLCJOzJFGIaFpnFAonEI=";
       plugins = {
         ui-ux-pro-max = {
           version = "2.15.0";
