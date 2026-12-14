@@ -85,6 +85,12 @@
       set -gx MAMBA_ROOT_PREFIX "$HOME/github/airflow-dags/micromamba"
       $MAMBA_EXE shell hook --shell fish --root-prefix $MAMBA_ROOT_PREFIX | source
     end
+
+    # Loads a repo's .envrc on cd (devenv shells). The package comes from
+    # modules/home/dev.nix, so it is absent on hosts without that module.
+    if type -q direnv
+      direnv hook fish | source
+    end
   '';
 
   # User functions, keyed by function name → body. Consumed directly by HM
