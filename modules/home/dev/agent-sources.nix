@@ -99,8 +99,8 @@
     impeccable = {
       owner = "pbakaus";
       repo = "impeccable";
-      rev = "6a5c946804d4429fbc04662917b5f1d1cd276be9";
-      hash = "sha256-oACVKOsbnNSisNWLoLJufcKw2duvjUVY0pkGigRZJck=";
+      rev = "a328db604d6a90b52baf19e1a9258dd468e479c1";
+      hash = "sha256-UlfT9CZofAhnJCIUUW90NZl8a2cJk+YYMqtxaMKXfiA=";
       plugins = {
         impeccable = {
           version = "4.13.8";
