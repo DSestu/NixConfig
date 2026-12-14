@@ -1,6 +1,6 @@
 ---
 name: sestu-pr-stack-rfc
-description: Turn a set or stack of GitHub PRs into a house RFC-style design document (Problem, Key considerations, Solution, Impact, Plan with PR links) with rendered diagrams in a consistent brand palette that show the code and DB impact, the data flow, and the schema changes. Publishes to Notion (rewriting a ticket or creating an RFC page, with PNG diagrams uploaded), to local markdown, or as GitHub PR descriptions with the rendered PNG impact diagram and the stack position on every PR. Use this whenever the user wants to document, explain, or write up PRs, a PR stack, a gh-stack, or a branch for reviewers, a Notion ticket, or the PR descriptions themselves, wants "a diagram of what my PRs change", wants a ticket description rewritten from its PRs, or mentions an RFC for work that is already coded, even if they don't say "RFC" or "skill".
+description: Turn a set or stack of GitHub PRs into a house RFC-style design document (Problem, Key considerations, Solution, Impact, Plan with PR links) with rendered diagrams in a consistent brand palette that show the code and DB impact, the data flow, and the schema changes. Notion tickets get the short sestu-bi-card format (Root issue / Cause / Consequence / Mitigation) by default; the full RFC only for the RFC database or when asked. Publishes to Notion (rewriting a ticket or creating an RFC page, with PNG diagrams uploaded), to local markdown, or as GitHub PR descriptions with the rendered PNG impact diagram and the stack position on every PR. Use this whenever the user wants to document, explain, or write up PRs, a PR stack, a gh-stack, or a branch for reviewers, a Notion ticket, or the PR descriptions themselves, wants "a diagram of what my PRs change", wants a ticket description rewritten from its PRs, or mentions an RFC for work that is already coded, even if they don't say "RFC" or "skill".
 ---
 
 # PR stack → RFC document
@@ -58,7 +58,9 @@ Read `references/diagram-recipes.md`, `references/house-skin.md`, and the diagra
 
 ### 5. Write the document
 
-Follow `references/rfc-style.md`: green numbered sections, a status callout, constraints, out of scope, key considerations, one Solution subsection per part of the design, alternatives only when they come from the sources, impact per team with untested parts named, and a Plan checklist where each code step carries its PR link. Put the impact diagram at the top of "3. Solution", the data flow where it explains the current or target flow, and the schema under "Data model".
+**Format.** A ticket (option (a) on a page of the team's task or roadmap database, the default case) uses the card format of the `sestu-bi-card` skill: Root issue / Cause / Consequence / Mitigation, quantified, with the impact diagram at the top of Mitigation and each code step ending with its PR link. Use the RFC format below only for a page in the RFC database (option (b)) or when the user asks for an RFC.
+
+RFC format: follow `references/rfc-style.md`: green numbered sections, a status callout, constraints, out of scope, key considerations, one Solution subsection per part of the design, alternatives only when they come from the sources, impact per team with untested parts named, and a Plan checklist where each code step carries its PR link. Put the impact diagram at the top of "3. Solution", the data flow where it explains the current or target flow, and the schema under "Data model".
 
 Write plainly: no em dashes, no staged contrasts, sentence-case headings, every number sourced. If the `humanizer` skill is installed, run its rules over the text in embedded mode. Don't add facts the sources don't contain. A missing fact becomes a question in "Open questions" or a question to the user.
 
