@@ -219,8 +219,8 @@
     rea = {
       owner = "morluto";
       repo = "rea";
-      rev = "fc6867c5145d81031fe7637a56b75e4b720f20c9"; # rea-agents-7.0.0
-      hash = "sha256-+DA+CxBJEP01art536xBq9KLHjry7EulyO2Y1nPtB1k=";
+      rev = "57fb885602b99388366fd3a55d2c0dbf3ac12ac3"; # rea-agents-7.1.0
+      hash = "sha256-z2vRwBQ5mYwGiCGNWqPXWOKd2KtoQuRBqfk5CVEopaU=";
       skillsSubpath = ".agents/skills";
       skills = ["reverse-engineer-anything"];
       autoUpdate = false;
