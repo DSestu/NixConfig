@@ -9,7 +9,7 @@
   # DBHub MCP server (modules/home/dev/dbhub.nix).
   dbhub = {
     package = "@bytebase/dbhub";
-    version = "2.1.1";
+    version = "2.2.0";
   };
   # REA MCP server (modules/home/dev/agent-sources.nix). npm-update.sh also
   # moves the `rea` skill pin to this release's `rea-agents-<version>` tag.
