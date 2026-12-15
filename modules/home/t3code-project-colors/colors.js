@@ -38,7 +38,39 @@
     }));
   }
 
-  const api = { isHex, clampTint, resolveColor, projectFromRowLabel, runEdges, DEFAULT_TINT };
+  // T3's English status labels (function UY in its bundle) → animation kind.
+  const STATUS_KINDS = {
+    Connecting: "connecting",
+    Reconnecting: "connecting",
+    Offline: "offline",
+    "Setting up": "preparing",
+    Working: "working",
+    Goal: "goal",
+    Waiting: "waiting",
+    Approval: "approval",
+    Input: "input",
+    "Needs you": "action",
+    Request: "request",
+    Limited: "limited",
+    Failed: "failed",
+    Woke: "woke",
+    Done: "done",
+  };
+  const statusKind = (text) =>
+    typeof text === "string" && Object.hasOwn(STATUS_KINDS, text.trim()) ? STATUS_KINDS[text.trim()] : null;
+
+  // Remembers the last value per key. True only when a value seen before
+  // changes, so one-off animations skip page load and re-renders.
+  function changeTracker() {
+    const last = new Map();
+    return (key, value) => {
+      const changed = last.has(key) && last.get(key) !== value;
+      last.set(key, value);
+      return changed;
+    };
+  }
+
+  const api = { isHex, clampTint, resolveColor, projectFromRowLabel, runEdges, statusKind, changeTracker, DEFAULT_TINT };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.PC = api;
 })(globalThis);

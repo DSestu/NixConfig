@@ -121,6 +121,9 @@ function apply(projectKey, color) {
 - **Broken-hook warning:** if any expected hook is missing 5 s after load, log one `console.warn` naming the
   missing ones, so a T3 update that renames them is visible.
   Hooks checked: conversation area, chat header, composer surface, sidebar rows.
+- **Thread animations:** each sidebar row also gets its status kind, section
+  and one-off cues as attributes, animated in CSS. See
+  `docs/spec-t3code-thread-animations.md`.
 
 ## Testing Strategy
 
