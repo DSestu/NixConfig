@@ -1,8 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isHex, clampTint, resolveColor, projectFromRowLabel } = require("../colors.js");
+const { isHex, clampTint, resolveColor, projectFromRowLabel, runEdges } = require("../colors.js");
 
-const defaults = { tint: 12, projects: { bi: "#22C55E" } };
+const defaults = { tint: 9, projects: { bi: "#22C55E" } };
 
 test("local pick beats the repo default", () => {
   assert.equal(resolveColor("bi", { bi: "#ff0000" }, defaults), "#ff0000");
@@ -24,12 +24,12 @@ test("invalid hex is ignored at both levels", () => {
   assert.equal(isHex("#a1b2c3"), true);
 });
 
-test("tint is clamped to 0-40 and defaults to 12", () => {
+test("tint is clamped to 0-40 and defaults to 9", () => {
   assert.equal(clampTint(100), 40);
   assert.equal(clampTint(-5), 0);
   assert.equal(clampTint("20"), 20);
-  assert.equal(clampTint(undefined), 12);
-  assert.equal(clampTint("abc"), 12);
+  assert.equal(clampTint(undefined), 9);
+  assert.equal(clampTint("abc"), 9);
 });
 
 test("project is read after the last comma of a row label", () => {
@@ -37,4 +37,10 @@ test("project is read after the last comma of a row label", () => {
   assert.equal(projectFromRowLabel("Fix a, b and c, airflow-dbt"), "airflow-dbt");
   assert.equal(projectFromRowLabel("No project here"), null);
   assert.equal(projectFromRowLabel(undefined), null);
+});
+
+test("consecutive rows with the same key merge; null rows stand alone", () => {
+  const e = runEdges(["a", "a", "a", null, "b", "a"]);
+  assert.deepEqual(e.map(({ first, last }) => `${+first}${+last}`), ["10", "00", "01", "11", "11", "11"]);
+  assert.deepEqual(runEdges([]), []);
 });

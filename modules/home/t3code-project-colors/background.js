@@ -5,6 +5,6 @@ chrome.commands.onCommand.addListener((command) => {
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const tabs = await chrome.tabs.query({ url: "https://app.t3.codes/*" });
+  const tabs = await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions });
   for (const tab of tabs) chrome.tabs.reload(tab.id);
 });

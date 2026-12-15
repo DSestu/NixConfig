@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>T3 Code project colors — theme + frame</title>
+<style>
+  :root { font-family: Inter, system-ui, sans-serif; }
+  body { margin: 0; color: var(--foreground, #1d2129); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lede { color: var(--muted-foreground, #4b5563); margin: 0 0 22px; font-size: 14px; }
+  section { margin-bottom: 26px; }
+  section h2 { font-size: 16px; margin: 0 0 2px; }
+  section h2 b { display: inline-block; min-width: 22px; padding: 1px 6px; margin-right: 8px; border-radius: 6px; background: var(--secondary, #e5e7eb); text-align: center; }
+  section p { margin: 0 0 10px; color: var(--muted-foreground, #4b5563); font-size: 13px; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground, #4b5563); margin-bottom: 6px; }
+
+  /* ---------- mini T3 window (stock) ---------- */
+  .win {
+    --bg: #ffffff; --surface: #f6f7f9; --raised: #ffffff; --text: #1d2129; --muted: #5b6170; --border: #e5e7eb; --code: #eef0f3;
+    position: relative; display: grid; grid-template-columns: 124px 1fr; height: 268px;
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    background: var(--bg); color: var(--text); font-size: 10.5px; line-height: 1.45;
+  }
+  .win.dark { --bg: #0f1115; --surface: #171a21; --raised: #1d212a; --text: #e6e8ee; --muted: #9aa0ad; --border: #2a2f3a; --code: #222632; }
+  .sb { background: var(--surface); border-right: 1px solid var(--border); padding: 8px 6px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .brand { font-weight: 600; padding: 2px 5px 5px; }
+  .row { position: relative; border-radius: 7px; padding: 5px 7px; background: var(--raised); border: 1px solid var(--border); min-width: 0; }
+  .row .proj { display: flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .row .proj i { flex: none; width: 13px; height: 13px; border-radius: 4px; background: var(--code); font-style: normal; font-size: 7px; font-weight: 700; display: grid; place-items: center; }
+  .row .t { margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.current { border-color: color-mix(in oklab, var(--text) 35%, transparent); }
+  main { display: grid; grid-template-rows: 34px 1fr auto; min-width: 0; position: relative; }
+  header { display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
+  header .crumb { color: var(--muted); }
+  .badge, .rail { display: none; }
+  .conv { position: relative; padding: 10px 14px; overflow: hidden; }
+  .conv p { margin: 0 0 6px; position: relative; color: var(--text); }
+  .conv code { background: var(--code); color: var(--text); border-radius: 4px; padding: 0 3px; font-size: 9.5px; }
+  .comp { margin: 0 10px 10px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--raised); color: var(--muted); display: flex; justify-content: space-between; align-items: center; position: relative; }
+  .send { width: 18px; height: 18px; border-radius: 50%; background: var(--text); }
+
+  /* 1 — Project theme: the whole window takes the project's palette */
+  .theme { --bg: color-mix(in oklab, var(--pc) 9%, #fff); --surface: color-mix(in oklab, var(--pc) 16%, #fff);
+           --raised: color-mix(in oklab, var(--pc) 5%, #fff); --border: color-mix(in oklab, var(--pc) 28%, #e5e7eb);
+           --code: color-mix(in oklab, var(--pc) 18%, #fff); --muted: color-mix(in oklab, var(--pc) 45%, #4b5563); }
+  .theme.dark { --bg: color-mix(in oklab, var(--pc) 10%, #0c0e12); --surface: color-mix(in oklab, var(--pc) 16%, #12151b);
+                --raised: color-mix(in oklab, var(--pc) 10%, #181b22); --border: color-mix(in oklab, var(--pc) 32%, #2a2f3a);
+                --code: color-mix(in oklab, var(--pc) 22%, #1d212a); --muted: color-mix(in oklab, var(--pc) 40%, #a3a9b6); }
+  .theme .send { background: var(--pc); }
+  .theme .row.current { background: color-mix(in oklab, var(--pc) 24%, var(--raised)); border-color: var(--pc); }
+  .theme .row[style*="--rc"] .proj i { background: var(--rc); color: #fff; }
+  .theme header .proj { color: var(--pc); font-weight: 600; }
+  .theme.dark header .proj { color: color-mix(in oklab, var(--pc) 65%, #fff); }
+  .theme .comp { border-color: color-mix(in oklab, var(--pc) 55%, var(--border)); }
+
+  /* 2 — Identity marks: side rail with the name, header badge, watermark */
+  .ident main { grid-template-columns: 22px 1fr; }
+  .ident main > header, .ident main > .conv, .ident main > .comp { grid-column: 2; }
+  .ident .rail { display: flex; grid-row: 1 / -1; grid-column: 1; background: var(--pc); color: #fff;
+                 writing-mode: vertical-rl; transform: rotate(180deg); align-items: center; justify-content: flex-end;
+                 padding: 10px 0; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; font-size: 10px; }
+  .ident .badge { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--pc); color: #fff; font-weight: 800; font-size: 9px; }
+  .ident header .proj { font-weight: 700; }
+  .ident .conv::after { content: attr(data-mono); position: absolute; right: 8px; bottom: -14px; font-size: 92px; font-weight: 900;
+                        letter-spacing: -.04em; color: var(--pc); opacity: .12; pointer-events: none; }
+  .ident .row[style*="--rc"] .proj i { background: var(--rc); color: #fff; }
+
+  /* 3 — Pattern: color + a texture per project (colorblind-safe) */
+  .pattern.stripes { --pat: repeating-linear-gradient(135deg, color-mix(in oklab, var(--pc) 16%, transparent) 0 5px, transparent 5px 12px); }
+  .pattern.dots    { --pat: radial-gradient(color-mix(in oklab, var(--pc) 55%, transparent) 1.1px, transparent 1.6px) 0 0 / 10px 10px; }
+  .pattern .conv { background: var(--pat); }
+  .pattern header { background: var(--pat), color-mix(in oklab, var(--pc) 14%, var(--bg)); border-bottom: 2px solid var(--pc); }
+  .pattern .conv p { background: var(--bg); border-radius: 4px; padding: 1px 4px; width: fit-content; max-width: 100%; }
+  .pattern .row[style*="--rp"] .proj i { background: var(--rp); color: transparent; box-shadow: inset 0 0 0 1px var(--rc); }
+  .pattern .comp { border-color: var(--pc); }
+
+  /* 4 — Project frame: sidebar + window border take the solid project color */
+  .frame { border: 2px solid var(--pc); }
+  .frame .sb { background: color-mix(in oklab, var(--pc) 88%, #000); border-right: none; color: #fff; }
+  .frame.dark .sb { background: color-mix(in oklab, var(--pc) 60%, #000); }
+  .frame .row { background: rgb(255 255 255 / .14); border-color: rgb(255 255 255 / .2); color: #fff; }
+  .frame .row .proj { color: rgb(255 255 255 / .9); }
+  .frame .row .proj i { background: rgb(255 255 255 / .25); color: #fff; }
+  .frame .row.current { background: #fff; color: #111; border-color: #fff; }
+  .frame .row.current .proj { color: #374151; }
+  .frame .row.current .proj i { background: var(--pc); }
+  .frame .row[style*="--rc"]:not(.current)::after { content: ""; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--rc); box-shadow: 0 0 0 1.5px #fff; }
+  .frame header { box-shadow: inset 0 3px 0 var(--pc); }
+  .frame header .proj { color: var(--pc); font-weight: 700; }
+  .frame.dark header .proj { color: color-mix(in oklab, var(--pc) 65%, #fff); }
+
+  /* 1 + 4 — Project theme + frame, sidebar without its own background */
+  .combo { --bg: color-mix(in oklab, var(--pc) 9%, #fff); --raised: color-mix(in oklab, var(--pc) 5%, #fff);
+           --border: color-mix(in oklab, var(--pc) 28%, #e5e7eb); --code: color-mix(in oklab, var(--pc) 18%, #fff);
+           --muted: color-mix(in oklab, var(--pc) 45%, #4b5563); border: 2px solid var(--pc); }
+  .combo.dark { --bg: color-mix(in oklab, var(--pc) 10%, #0c0e12); --raised: color-mix(in oklab, var(--pc) 10%, #181b22);
+                --border: color-mix(in oklab, var(--pc) 32%, #2a2f3a); --code: color-mix(in oklab, var(--pc) 22%, #1d212a);
+                --muted: color-mix(in oklab, var(--pc) 40%, #a3a9b6); }
+  /* Sidebar keeps T3's stock, uncolored background; only the cards carry color. */
+  .combo .sb { background: #f6f7f9; border-right: 1px solid #e5e7eb; }
+  .combo.dark .sb { background: #171a21; border-right-color: #2a2f3a; }
+  .combo .sb .brand { color: #1d2129; }
+  .combo.dark .sb .brand { color: #e6e8ee; }
+  .combo .row:not([style*="--rc"]) { background: #fff; border-color: #e5e7eb; }
+  .combo.dark .row:not([style*="--rc"]) { background: #1d212a; border-color: #2a2f3a; }
+  .combo header { box-shadow: inset 0 3px 0 var(--pc); }
+  .combo header .proj { color: var(--pc); font-weight: 700; }
+  .combo.dark header .proj { color: color-mix(in oklab, var(--pc) 65%, #fff); }
+  .combo .send { background: var(--pc); }
+  .combo .comp { border-color: color-mix(in oklab, var(--pc) 55%, var(--border)); }
+
+  /* Card style a: solid project color */
+  .solid .row[style*="--rc"] { background: color-mix(in oklab, var(--rc) 82%, #000); border-color: transparent; color: #fff; }
+  .solid .row[style*="--rc"] .proj { color: rgb(255 255 255 / .88); }
+  .solid .row[style*="--rc"] .proj i { background: rgb(255 255 255 / .25); color: #fff; }
+  .solid .row.current { background: var(--raised) !important; color: var(--text) !important; border: 2px solid var(--pc) !important; }
+  .solid .row.current .proj { color: var(--muted) !important; }
+  .solid .row.current .proj i { background: var(--pc) !important; }
+
+  /* Card style b: tinted project color */
+  .tinted .row[style*="--rc"] { background: color-mix(in oklab, var(--rc) 20%, var(--raised)); border-color: color-mix(in oklab, var(--rc) 55%, transparent); }
+  .tinted .row[style*="--rc"] .proj i { background: var(--rc); color: #fff; }
+  .tinted .row.current { background: color-mix(in oklab, var(--pc) 38%, var(--raised)); border: 2px solid var(--pc); }
+</style>
+</head>
+<body>
+<h1>T3 Code project colors — theme + frame (1 + 4)</h1>
+<p class="lede">Left: project <b>bi</b> (green, light mode). Right: project <b>airflow-dbt</b> (blue, dark mode). Threads without a project color (knowledge-graph) keep a plain card.</p>
+
+<div id="mocks"></div>
+
+<script>
+  const CONCEPTS = [
+    ["1+4b", "combo tinted", "Theme + frame, tinted cards, plain sidebar",
+     "Whole window in the project's palette with a 2 px project-colored border and header line. The sidebar keeps T3's plain background. Thread cards are tinted with their project's color and outlined in it, with a solid project icon. Calmer sidebar; the open thread is the most saturated card."],
+  ];
+  const PROJECTS = {
+    bi:  { pc: "#16a34a", name: "bi",          mono: "BI", mode: "light", pattern: "stripes", title: "Triage Data Request Inbox",
+           rowPat: "repeating-linear-gradient(135deg, #16a34a 0 2px, transparent 2px 5px)" },
+    adb: { pc: "#2563eb", name: "airflow-dbt", mono: "AD", mode: "dark",  pattern: "dots",    title: "Shadow Compare Local Prod",
+           rowPat: "radial-gradient(#3b82f6 1px, transparent 1.4px) 0 0 / 4px 4px" },
+  };
+  const ROWS = [["bi", "Triage Data Request Inbox"], ["bi", "Missing Slack Thread"],
+                ["adb", "Shadow Compare Local Prod"], ["adb", "dbt 1.10 Deprecation"], [null, "Continue Work From Handoff"]];
+  const rows = (current) => ROWS.map(([key, title]) => {
+    const p = key && PROJECTS[key];
+    const cur = key === current && title === PROJECTS[current].title;
+    const style = p ? ` style="--rc:${p.pc};--rp:${p.rowPat}"` : "";
+    return `<div class="row${cur ? " current" : ""}"${style}><div class="proj"><i>${p ? p.mono : "KG"}</i>${p ? p.name : "knowledge-graph"}</div><div class="t">${title}</div></div>`;
+  }).join("");
+  const win = (concept, key) => {
+    const p = PROJECTS[key];
+    return `
+    <div class="win ${concept} ${p.mode} ${p.pattern}" style="--pc:${p.pc}">
+      <aside class="sb"><div class="brand">T3 Code</div>${rows(key)}</aside>
+      <main>
+        <div class="rail">${p.name}</div>
+        <header><span class="badge">${p.mono}</span><span class="proj">${p.name}</span><span class="crumb">/</span><span>${p.title}</span></header>
+        <div class="conv" data-mono="${p.mono}">
+          <p><b>The fix:</b> the <code>indoor</code> part now reads the live table instead of the stale copy.</p>
+          <p>The 49 report tests pass and pre-commit is clean.</p>
+          <p>Not checked: history before 2026-12-13.</p>
+        </div>
+        <div class="comp"><span>Ask anything…</span><span class="send"></span></div>
+      </main>
+    </div>`;
+  };
+  document.getElementById("mocks").innerHTML = CONCEPTS.map(([k, c, name, desc]) => `
+    <section>
+      <h2><b>${k}</b>${name}</h2><p>${desc}</p>
+      <div class="pair">
+        <div><div class="label">bi · light</div>${win(c, "bi")}</div>
+        <div><div class="label">airflow-dbt · dark</div>${win(c, "adb")}</div>
+      </div>
+    </section>`).join("");
+</script>
+</body>
+</html>

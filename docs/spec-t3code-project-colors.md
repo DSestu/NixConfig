@@ -6,12 +6,16 @@ Status: approved (2026-12-15, autopilot; design updated after the live-DOM check
 
 In T3 Code every project looks the same, so it is easy to type into the wrong
 one. V1 gives each project its own color, picked in T3 Code's interface, and
-tints four areas with it whenever a thread of that project is open:
+applies it whenever a thread of that project is open. Design 1 + 4b from
+[`t3code-project-colors-mockups.html`](t3code-project-colors-mockups.html):
 
-1. Conversation background
-2. Sidebar thread rows of that project (every row is tinted by its own project)
-3. Top toolbar
-4. Composer (message box)
+1. The main panel (header, conversation, composer, details) takes the
+   project's palette: T3's own surface and border colors mixed with the
+   project color.
+2. A 3 px line in the project color along the top of the header (no frame
+   around the window: dropped after trying it).
+3. The sidebar keeps T3's plain background. Each thread card is tinted and
+   outlined in its own project's color; the open thread is the strongest card.
 
 T3 Code's theme system cannot add interface controls and has no per-project
 hook, and the daily client is the hosted `https://app.t3.codes` (fish alias
@@ -21,7 +25,7 @@ extension** kept in this repo and loaded straight from the checkout.
 User stories:
 
 1. In the chat header, next to the project name, I see a small color swatch.
-   Clicking it opens a color picker; picking a color tints the four areas at
+   Clicking it opens a color picker; picking a color recolors the window at
    once. Alt+click on the swatch resets it.
 2. When I open a thread, the tint follows that thread's project. A project
    with no color shows stock T3 Code.
@@ -54,12 +58,12 @@ Chrome dropped `--load-extension`, so loading is a one-time manual step.
 
 ```
 modules/home/t3code-project-colors/
-  manifest.json        MV3; content script on https://app.t3.codes/*; Alt+Shift+R command
+  manifest.json        MV3; content script on app.t3.codes and localhost/127.0.0.1:3773 (`t3local`); Alt+Shift+R
   background.js        Service worker: Alt+Shift+R → chrome.runtime.reload() + tab reload
   content.js           Finds the open project, sets attributes, injects the picker
   colors.js            Pure logic: merge defaults and picks, validate hex (tested)
   project-colors.css   The four tint rules, keyed on attributes content.js sets
-  defaults.json        Repo defaults: { "tint": 12, "projects": { "<projectKey>": "#hex" } }
+  defaults.json        Repo defaults: { "tint": 9, "projects": { "<projectKey>": "#hex" } }
   test/colors.test.js  node --test cases for colors.js
 docs/spec-t3code-project-colors.md   This file
 ```
@@ -121,7 +125,7 @@ function apply(projectKey, color) {
 ## Testing Strategy
 
 - **Unit (`node --test`):** `colors.js`: pick beats default; Reset falls back
-  to default; invalid hex rejected; unknown project → none; tint clamped 0–40.
+  to default; invalid hex rejected; unknown project → none; tint clamped 0–40 (default 9).
 - **Manual (live app):** run the success criteria below in
   `https://app.t3.codes`, light and dark mode, with at least two projects.
 - No DOM test harness: the DOM is T3's and changes nightly; the
@@ -133,23 +137,23 @@ function apply(projectKey, color) {
   selector in one constant block at the top of `content.js`; run the unit
   tests before asking to commit.
 - **Ask first:** adding a dependency or build step; widening matches beyond
-  `app.t3.codes`; touching `modules/home/t3code.nix` beyond a comment;
+  `app.t3.codes` and the local server on port 3773; touching `modules/home/t3code.nix` beyond a comment;
   committing (core git rules apply).
 - **Never:** call T3's server or APIs; read or send thread content; request
-  host permissions beyond `app.t3.codes`; touch the existing `tasks/plan.md`
+  host permissions beyond `app.t3.codes` and `localhost`/`127.0.0.1:3773`; touch the existing `tasks/plan.md`
   and `tasks/todo.md` (they belong to other work in progress).
 
 ## Success Criteria
 
 1. With the extension loaded, the chat header shows a swatch next to the
-   project name; choosing `#22c55e` tints the four areas within 1 s.
+   project name; choosing `#22c55e` recolors the main panel, header line and cards within 1 s.
 2. Opening a thread of another project switches the tint, or clears it if
    that project has no color, within 1 s and without a page reload.
 3. A project listed in `defaults.json` shows its color with no local pick;
    Alt+click on a picked project's swatch brings the default back.
 4. Picks survive a Chrome restart; `defaults.json` is unchanged by picking.
-5. Text in all four areas stays readable in light and dark mode at the
-   default tint (12 %).
+5. Text stays readable in light and dark mode at the default tint (9 %;
+   dark mode mixes in about twice as much, since near-black hides color).
 6. Editing `project-colors.css` shows after a page reload; editing a JS file
    shows after Alt+Shift+R. No rebuild in either case.
 7. `node --test` passes.
@@ -157,8 +161,6 @@ function apply(projectKey, color) {
 
 ## Out of Scope (Deferred)
 
-- Local interface `http://127.0.0.1:3773`: one manifest line, but you chose
-  the hosted app only.
 - Desktop app and mobile: no extension support.
 - Syncing picks across machines: picks are meant to stay local.
 - Per-area colors or per-area tint strength: one color and one tint in V1.

@@ -1,26 +1,99 @@
 /* Injected by content.js as a <style>, so edits show on a page reload.
-   Tints are layered over T3's own backgrounds, so light and dark both work. */
+   Design 1 + 4b (docs/t3code-project-colors-mockups.html): the main panel
+   takes the open project's palette, the header gets a project-colored line,
+   the sidebar keeps T3's own background and only its thread cards are tinted. */
 
-:root[data-pc-project] [data-workspace-area="conversation"],
-:root[data-pc-project] header[data-chat-header],
-:root[data-pc-project] [data-chat-composer-surface] {
-  background-image: linear-gradient(
-    color-mix(in oklab, var(--pc-color) var(--pc-tint, 12%), transparent),
-    color-mix(in oklab, var(--pc-color) var(--pc-tint, 12%), transparent)
-  ) !important;
+/* Snapshot T3's own values under new names. Custom properties inherit their
+   computed value, so the main panel can mix them without a self-reference;
+   light/dark and theme switches flow through untouched. */
+:root[data-pc-project] {
+  --pc-b-background: var(--background);
+  --pc-b-card: var(--card);
+  --pc-b-popover: var(--popover);
+  --pc-b-surface-raised: var(--surface-raised);
+  --pc-b-muted: var(--muted);
+  --pc-b-secondary: var(--secondary);
+  --pc-b-accent: var(--accent);
+  --pc-b-border: var(--border);
+  --pc-b-input: var(--input);
+  --pc-b-code-background: var(--code-background);
+  --pc-b-message-surface: var(--message-surface);
+  --pc-b-toolbar-background: var(--toolbar-background);
+  --pc-b-toolbar-border: var(--toolbar-border);
 }
 
-/* The header also gets a colored bottom edge, readable even at low tint. */
+/* Main panel (header, conversation, composer, details), never the sidebar. */
+:root[data-pc-project] main[data-slot="sidebar-inset"] {
+  --background: color-mix(in oklab, var(--pc-color) var(--pc-tint, 9%), var(--pc-b-background));
+  --toolbar-background: color-mix(in oklab, var(--pc-color) var(--pc-tint, 9%), var(--pc-b-toolbar-background));
+  --card: color-mix(in oklab, var(--pc-color) 5%, var(--pc-b-card));
+  --popover: color-mix(in oklab, var(--pc-color) 5%, var(--pc-b-popover));
+  --surface-raised: color-mix(in oklab, var(--pc-color) 5%, var(--pc-b-surface-raised));
+  --muted: color-mix(in oklab, var(--pc-color) 12%, var(--pc-b-muted));
+  --secondary: color-mix(in oklab, var(--pc-color) 12%, var(--pc-b-secondary));
+  --accent: color-mix(in oklab, var(--pc-color) 14%, var(--pc-b-accent));
+  --message-surface: color-mix(in oklab, var(--pc-color) 12%, var(--pc-b-message-surface));
+  --code-background: color-mix(in oklab, var(--pc-color) 16%, var(--pc-b-code-background));
+  --border: color-mix(in oklab, var(--pc-color) 30%, var(--pc-b-border));
+  --input: color-mix(in oklab, var(--pc-color) 30%, var(--pc-b-input));
+  --toolbar-border: color-mix(in oklab, var(--pc-color) 30%, var(--pc-b-toolbar-border));
+}
+
+/* Dark backgrounds are near black: the same share of color barely shows,
+   so dark mode mixes in about twice as much. */
+:root.dark[data-pc-project] main[data-slot="sidebar-inset"] {
+  --background: color-mix(in oklab, var(--pc-color) calc(var(--pc-tint-n, 9) * 1.8%), var(--pc-b-background));
+  --toolbar-background: color-mix(in oklab, var(--pc-color) calc(var(--pc-tint-n, 9) * 1.8%), var(--pc-b-toolbar-background));
+  --card: color-mix(in oklab, var(--pc-color) 10%, var(--pc-b-card));
+  --popover: color-mix(in oklab, var(--pc-color) 10%, var(--pc-b-popover));
+  --surface-raised: color-mix(in oklab, var(--pc-color) 10%, var(--pc-b-surface-raised));
+  --muted: color-mix(in oklab, var(--pc-color) 20%, var(--pc-b-muted));
+  --secondary: color-mix(in oklab, var(--pc-color) 20%, var(--pc-b-secondary));
+  --accent: color-mix(in oklab, var(--pc-color) 22%, var(--pc-b-accent));
+  --message-surface: color-mix(in oklab, var(--pc-color) 20%, var(--pc-b-message-surface));
+  --code-background: color-mix(in oklab, var(--pc-color) 24%, var(--pc-b-code-background));
+  --border: color-mix(in oklab, var(--pc-color) 40%, var(--pc-b-border));
+  --input: color-mix(in oklab, var(--pc-color) 40%, var(--pc-b-input));
+  --toolbar-border: color-mix(in oklab, var(--pc-color) 40%, var(--pc-b-toolbar-border));
+}
+:root.dark [data-pc-row] {
+  background-color: color-mix(in oklab, var(--pc-row) 32%, var(--card)) !important;
+}
+:root.dark [data-pc-row][aria-current] {
+  background-color: color-mix(in oklab, var(--pc-row) 50%, var(--card)) !important;
+}
+
+/* Header: colored top line and project name. */
 :root[data-pc-project] header[data-chat-header] {
-  box-shadow: inset 0 -2px 0 var(--pc-color) !important;
+  box-shadow: inset 0 3px 0 var(--pc-color) !important;
+}
+:root[data-pc-project] header[data-chat-header] button[aria-label^="New thread in "] {
+  color: color-mix(in oklab, var(--pc-color) 75%, var(--foreground)) !important;
+  font-weight: 700;
 }
 
-/* Each sidebar row carries its own project's color. */
+/* Sidebar cards: tinted and outlined in their own project's color. */
+/* Consecutive cards of one project merge into a single block: no gap, one
+   outline, rounded only at its ends, a faint line between rows. The fill stays
+   on each row, so a row T3 dims (e.g. while working) still dims on its own. */
 [data-pc-row] {
-  background-image: linear-gradient(
-    color-mix(in oklab, var(--pc-row) var(--pc-tint, 12%), transparent),
-    color-mix(in oklab, var(--pc-row) var(--pc-tint, 12%), transparent)
-  ) !important;
+  background-color: color-mix(in oklab, var(--pc-row) 20%, var(--card)) !important;
+  border: 1px solid color-mix(in oklab, var(--pc-row) 55%, transparent) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+[data-pc-row]:not([data-pc-first]) {
+  border-top-color: color-mix(in oklab, var(--pc-row) 22%, transparent) !important;
+}
+[data-pc-row]:not([data-pc-last]) { border-bottom-width: 0 !important; }
+[data-pc-row][data-pc-first] { border-top-left-radius: 8px !important; border-top-right-radius: 8px !important; }
+[data-pc-row][data-pc-last] { border-bottom-left-radius: 8px !important; border-bottom-right-radius: 8px !important; }
+/* Close the gap T3 leaves between rows (1 px list gap plus any item padding). */
+[data-thread-item]:has([data-pc-row]:not([data-pc-first])) { padding-top: 0 !important; margin-top: -1px !important; }
+[data-thread-item]:has([data-pc-row]:not([data-pc-last])) { padding-bottom: 0 !important; }
+/* The open thread is the most saturated card. */
+[data-pc-row][aria-current] {
+  background-color: color-mix(in oklab, var(--pc-row) 38%, var(--card)) !important;
   box-shadow: inset 3px 0 0 var(--pc-row) !important;
 }
 
