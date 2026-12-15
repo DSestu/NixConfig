@@ -1,7 +1,8 @@
 /* Injected by content.js as a <style>, so edits show on a page reload.
    Design 1 + 4b (docs/t3code-project-colors-mockups.html): the main panel
    takes the open project's palette, the header gets a project-colored line,
-   the sidebar keeps T3's own background and only its thread cards are tinted. */
+   the sidebar keeps a neutral background and only its thread cards are tinted
+   (design B of docs/t3code-sidebar-mockups.html). */
 
 /* Snapshot T3's own values under new names. Custom properties inherit their
    computed value, so the main panel can mix them without a self-reference;
@@ -56,13 +57,6 @@
   --input: color-mix(in oklab, var(--pc-color) 40%, var(--pc-b-input));
   --toolbar-border: color-mix(in oklab, var(--pc-color) 40%, var(--pc-b-toolbar-border));
 }
-:root.dark [data-pc-row] {
-  background-color: color-mix(in oklab, var(--pc-row) 32%, var(--card)) !important;
-}
-:root.dark [data-pc-row][aria-current] {
-  background-color: color-mix(in oklab, var(--pc-row) 50%, var(--card)) !important;
-}
-
 /* Header: colored top line and project name. */
 :root[data-pc-project] header[data-chat-header] {
   box-shadow: inset 0 3px 0 var(--pc-color) !important;
@@ -72,29 +66,52 @@
   font-weight: 700;
 }
 
-/* Sidebar cards: tinted and outlined in their own project's color. */
-/* Consecutive cards of one project merge into a single block: no gap, one
-   outline, rounded only at its ends, a faint line between rows. The fill stays
-   on each row, so a row T3 dims (e.g. while working) still dims on its own. */
+/* Sidebar cards, design B (docs/t3code-sidebar-mockups.html): a faint tint of
+   the row's project, no outline, no dividers. Consecutive cards of one project
+   merge into one rounded block. The fill sits on each row, so a row T3 dims
+   (e.g. while working) still dims on its own. Mixed with the sidebar color, not
+   transparent, so the 1 px overlap between merged rows leaves no seam. */
 [data-pc-row] {
-  background-color: color-mix(in oklab, var(--pc-row) 20%, var(--card)) !important;
-  border: 1px solid color-mix(in oklab, var(--pc-row) 55%, transparent) !important;
+  --pc-fill: 7%;
+  --pc-fill-current: 14%;
+  background-color: color-mix(in srgb, var(--pc-row) var(--pc-fill), var(--sidebar)) !important;
+  border-color: transparent !important;
   border-radius: 0 !important;
   box-shadow: none !important;
 }
-[data-pc-row]:not([data-pc-first]) {
-  border-top-color: color-mix(in oklab, var(--pc-row) 22%, transparent) !important;
+:root.dark [data-pc-row] { --pc-fill: 14%; --pc-fill-current: 26%; }
+[data-pc-row][aria-current] {
+  background-color: color-mix(in srgb, var(--pc-row) var(--pc-fill-current), var(--sidebar)) !important;
 }
-[data-pc-row]:not([data-pc-last]) { border-bottom-width: 0 !important; }
-[data-pc-row][data-pc-first] { border-top-left-radius: 8px !important; border-top-right-radius: 8px !important; }
-[data-pc-row][data-pc-last] { border-bottom-left-radius: 8px !important; border-bottom-right-radius: 8px !important; }
+[data-pc-row][data-pc-first] { border-top-left-radius: 9px !important; border-top-right-radius: 9px !important; }
+[data-pc-row][data-pc-last] { border-bottom-left-radius: 9px !important; border-bottom-right-radius: 9px !important; }
 /* Close the gap T3 leaves between rows (1 px list gap plus any item padding). */
 [data-thread-item]:has([data-pc-row]:not([data-pc-first])) { padding-top: 0 !important; margin-top: -1px !important; }
 [data-thread-item]:has([data-pc-row]:not([data-pc-last])) { padding-bottom: 0 !important; }
-/* The open thread is the most saturated card. */
-[data-pc-row][aria-current] {
-  background-color: color-mix(in oklab, var(--pc-row) 38%, var(--card)) !important;
-  box-shadow: inset 3px 0 0 var(--pc-row) !important;
+
+/* No hard edge between the thread list and the chat: the list keeps T3's own
+   color and melts into the chat over 160 px. Part of the header's and the
+   conversation's backgrounds, so it stays behind the text. --pc-edge is the
+   list's real color, read by content.js. --pc-fade goes 1 -> 0 when the list
+   collapses, in step with T3's own slide: Settings > Appearance >
+   Interface > Advanced > Panel animations (0 ms = off; T3 also turns it off for reduced motion). */
+@property --pc-fade { syntax: "<number>"; inherits: false; initial-value: 0; }
+[data-slot="sidebar-container"] { border-color: var(--sidebar) !important; }
+main[data-slot="sidebar-inset"] :is(header[data-chat-header], [data-workspace-area="conversation"]) {
+  background-image: linear-gradient(to right,
+    color-mix(in srgb, var(--pc-edge, transparent) calc(var(--pc-fade) * 100%), transparent),
+    color-mix(in srgb, var(--pc-edge, transparent) calc(var(--pc-fade) * 74%), transparent) 32px,
+    color-mix(in srgb, var(--pc-edge, transparent) calc(var(--pc-fade) * 42%), transparent) 72px,
+    color-mix(in srgb, var(--pc-edge, transparent) calc(var(--pc-fade) * 14%), transparent) 116px,
+    transparent 160px);
+}
+[data-slot="sidebar"][data-state="expanded"] ~ main[data-slot="sidebar-inset"]
+  :is(header[data-chat-header], [data-workspace-area="conversation"]) { --pc-fade: 1; }
+/* padding-left is T3's own header transition; naming it here keeps it. */
+[data-panel-animations="true"] main[data-slot="sidebar-inset"]
+  :is(header[data-chat-header], [data-workspace-area="conversation"]) {
+  transition: --pc-fade var(--panel-animation-duration) var(--ease-out, ease-out),
+    padding-left var(--panel-animation-duration) var(--ease-out, ease-out);
 }
 
 /* Swatch next to the project name in the chat header. */
