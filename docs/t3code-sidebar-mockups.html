@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>T3 sidebar: quieter project colors</title>
+<style>
+  body { margin: 0; font-family: Inter, system-ui, sans-serif; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .col h2 { margin: 0 0 2px; font-size: 14px; }
+  .col p { margin: 0 0 8px; font-size: 11.5px; line-height: 1.35; color: var(--muted-foreground, #6b7280); min-height: 46px; }
+
+  /* A dark T3 sidebar, as in the screenshot. */
+  .sb { --bg: #1a1a20; --card: #22222a; --text: #e7e7ec; --muted: #9b9ba6; --line: #2d2d36;
+        background: var(--bg); color: var(--text); border-radius: 10px; padding: 10px 8px; font-size: 12px; }
+  .bi { --p: #2fb35a; }
+  .dbt { --p: #4c6ef5; }
+  .kg { --p: #3b82f6; }
+
+  .folder { display: flex; align-items: center; gap: 7px; padding: 6px 6px; font-weight: 600; font-size: 12.5px; }
+  .folder .ic { width: 14px; height: 14px; border-radius: 3px; background: var(--muted); flex: none; }
+  .folder .chev { margin-left: auto; color: var(--muted); font-weight: 400; }
+  .block { margin: 2px 0 8px; }
+  .row { position: relative; isolation: isolate; padding: 6px 8px 6px 20px; border-radius: 7px; }
+  .r1 { display: flex; justify-content: space-between; gap: 6px; }
+  .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .time { color: var(--muted); flex: none; }
+  .r2 { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .dim { opacity: .6; }
+  .st { font-weight: 600; flex: none; }
+  .st.info { color: #60a5fa; }
+  .current { background: #34343f; }
+
+  /* Working: the picked "flowing tint". */
+  .working::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+    background: linear-gradient(90deg, transparent, rgb(96 165 250 / .22), transparent, rgb(96 165 250 / .22), transparent) 0 0 / 300% 100%;
+    animation: flow 6s linear infinite; }
+  @keyframes flow { to { background-position: -300% 0; } }
+  @media (prefers-reduced-motion: reduce) { .working::before { animation: none; } }
+
+  /* A: rail only. */
+  .A .folder:not(.none) .ic { background: var(--p); }
+  .A .folder:not(.none) .name { color: color-mix(in oklab, var(--p) 70%, var(--text)); }
+  .A .block.pc { border-left: 3px solid var(--p); border-radius: 3px 0 0 3px; padding-left: 2px; }
+  .A .row { padding-left: 14px; }
+
+  /* B: faint fill, no outlines. */
+  .B .folder:not(.none) .ic { background: var(--p); }
+  .B .block.pc { border-radius: 9px; overflow: hidden; }
+  .B .block.pc .row { border-radius: 0; background: color-mix(in oklab, var(--p) 9%, var(--bg)); }
+  .B .block.pc .row.current { background: color-mix(in oklab, var(--p) 20%, var(--bg)); }
+
+  /* C: header only. */
+  .C .folder:not(.none) { border-bottom: 2px solid color-mix(in oklab, var(--p) 70%, transparent); margin: 0 6px 2px; padding-inline: 0; }
+  .C .folder:not(.none) .ic { background: var(--p); }
+  .C .folder:not(.none) .name { color: color-mix(in oklab, var(--p) 75%, var(--text)); }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script>
+  const VARIANTS = [
+    ["A", "A · Rail only", "No fill. A 3px project bar on the left of each block; the folder icon and name take the color."],
+    ["B", "B · Faint fill", "9% tint, no outlines or dividers. The block stays merged and rounded."],
+    ["C", "C · Header only", "Rows stay T3's default. The folder name, icon and underline carry the color."],
+  ];
+  const row = (title, time, meta, cls = "") =>
+    `<div class="row ${cls}"><div class="r1"><span class="t">${title}</span>${time}</div><div class="r2"><span>▭ Karlizen</span><span>${meta}</span></div></div>`;
+  const tm = (t) => `<span class="time">${t}</span>`;
+  const sidebar = `
+    <div class="bi"><div class="folder"><span class="ic"></span><span class="name">bi</span><span class="chev">⌄</span></div>
+      <div class="block pc">
+        ${row("Triage Data Request Inbox", tm("15m"), "≋ 2")}
+        ${row("Missing Slack Thread in Inbox", tm("2h"), "⑂ 9", "dim")}
+        ${row("Sestu Inbox", tm("1d"), "")}
+        ${row("Mercier summer heat", '<span class="st info">◷ Woke</span>', "")}
+      </div></div>
+    <div><div class="folder none"><span class="ic" style="background:none;border:1.5px dashed #e05555"></span><span class="name">No project</span><span class="chev">⌄</span></div>
+      <div class="block">${row("T3 Code Customization", '<span class="st info">◌ Working</span>', "⑂ +3", "current working")}</div></div>
+    <div class="dbt"><div class="folder"><span class="ic"></span><span class="name">airflow-dbt</span><span class="chev">⌄</span></div>
+      <div class="block pc">
+        ${row("Unify Local Dev Setup", tm("now"), "⑂ 71")}
+        ${row("Chargebee Migration", '<span class="st info">◌ Working</span>', "⑂ +8", "dim working")}
+        ${row("Shadow Compare Local Prod", tm("2h"), "⑂ 69")}
+        ${row("Purpose of Staging Layer", tm("22h"), "⑂ 66")}
+      </div></div>
+    <div class="kg"><div class="folder"><span class="ic"></span><span class="name">knowledge-graph</span><span class="chev">›</span></div></div>`;
+  document.getElementById("grid").innerHTML = VARIANTS.map(([id, title, desc]) =>
+    `<div class="col"><h2>${title}</h2><p>${desc}</p><div class="sb ${id}">${sidebar}</div></div>`).join("");
+</script>
+</body>
+</html>

@@ -5,6 +5,7 @@ const SEL = {
   projectButton: 'header[data-chat-header] button[aria-label^="New thread in "]',
   conversation: '[data-workspace-area="conversation"]',
   composer: "[data-chat-composer-surface]",
+  threadList: '[data-slot="sidebar-inner"]',
   // Thread rows in every sidebar layout (cards, slim, grouped by project).
   row: '[data-sidebar-row][role="button"][aria-label]:not([data-sidebar-row$=":more"])',
 };
@@ -52,6 +53,8 @@ async function init() {
     attributeFilter: ["aria-label", "data-sidebar-section"],
     characterData: true, // "Setting up" -> "Working" -> "Goal" keep the same icon
   });
+  // Theme and light/dark switches change the thread list's color.
+  new MutationObserver(schedule).observe(root, { attributes: true, attributeFilter: ["class", "data-theme-id"] });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.picks) {
       picks = changes.picks.newValue ?? {};
@@ -89,6 +92,11 @@ function update() {
   const project = currentProject();
   const color = PC.resolveColor(project, picks, defaults);
   setColor(root, "--pc-color", "data-pc-project", color);
+
+  // The chat fades out of the thread list's color (see project-colors.css).
+  const list = document.querySelector(SEL.threadList);
+  const edge = list ? getComputedStyle(list).backgroundColor : "";
+  if (root.style.getPropertyValue("--pc-edge") !== edge) root.style.setProperty("--pc-edge", edge);
 
   const rows = [...document.querySelectorAll(SEL.row)];
   const keys = rows.map((row) => {

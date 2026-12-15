@@ -14,8 +14,9 @@ applies it whenever a thread of that project is open. Design 1 + 4b from
    project color.
 2. A 3 px line in the project color along the top of the header (no frame
    around the window: dropped after trying it).
-3. The sidebar keeps T3's plain background. Each thread card is tinted and
-   outlined in its own project's color; the open thread is the strongest card.
+3. The sidebar keeps T3's plain background. Each thread card gets a
+   faint fill of its own project's color, no outline; the open thread is the
+   strongest card.
 
 T3 Code's theme system cannot add interface controls and has no per-project
 hook, and the daily client is the hosted `https://app.t3.codes` (fish alias
@@ -121,6 +122,10 @@ function apply(projectKey, color) {
 - **Broken-hook warning:** if any expected hook is missing 5 s after load, log one `console.warn` naming the
   missing ones, so a T3 update that renames them is visible.
   Hooks checked: conversation area, chat header, composer surface, sidebar rows.
+- **Sidebar edge:** no hard line between thread list and chat. The list's color
+  fades into the chat over 160 px, behind the text. When the list collapses the
+  fade follows T3's own slide (Settings > Appearance >
+  Interface > Advanced > Panel animations).
 - **Thread animations:** each sidebar row also gets its status kind, section
   and one-off cues as attributes, animated in CSS. See
   `docs/spec-t3code-thread-animations.md`.
