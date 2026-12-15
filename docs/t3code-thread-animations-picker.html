@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>T3 Code thread animations — pick one per kind</title>
+<style>
+  :root { font-family: Inter, system-ui, sans-serif; }
+  body { margin: 0; color: var(--foreground, #1d2129); }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  .lede { margin: 0 0 12px; font-size: 13px; color: var(--muted-foreground, #4b5563); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; margin: 16px 0 6px; color: var(--muted-foreground, #4b5563); }
+  .kind { display: grid; grid-template-columns: 86px repeat(5, minmax(0, 1fr)); gap: 6px; align-items: start; margin-bottom: 8px; }
+  .klabel { font-size: 12.5px; font-weight: 700; padding-top: 6px; line-height: 1.2; }
+  .klabel small { display: block; font-weight: 500; font-size: 10.5px; color: var(--muted-foreground, #4b5563); }
+  .klabel.picked::after { content: " ✓"; color: var(--success, #16a34a); }
+
+  .opt { all: unset; box-sizing: border-box; display: grid; gap: 3px; padding: 3px; border-radius: 10px; cursor: pointer;
+         border: 2px solid transparent; }
+  .opt:hover { border-color: color-mix(in oklab, var(--foreground, #1d2129) 25%, transparent); }
+  .opt:focus-visible { outline: 2px solid var(--ring, #3b82f6); outline-offset: 1px; }
+  .opt[aria-pressed="true"] { border-color: var(--foreground, #1d2129); background: color-mix(in oklab, var(--foreground, #1d2129) 7%, transparent); }
+  .oname { font-size: 10.5px; text-align: center; color: var(--muted-foreground, #4b5563); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .opt[aria-pressed="true"] .oname { color: var(--foreground, #1d2129); font-weight: 700; }
+
+  /* ---------- the mini sidebar row ---------- */
+  .chip {
+    --card: #1d212a; --text: #e6e8ee;
+    position: relative; isolation: isolate; overflow: hidden; height: 42px; box-sizing: border-box;
+    display: grid; grid-template-rows: 1fr 1fr; padding: 4px 7px; border-radius: 7px;
+    background: var(--card); color: var(--text); border: 1px solid color-mix(in oklab, var(--c) 35%, #2a2f3a); font-size: 11px;
+  }
+  .wrap { padding: 4px; }  /* room for effects that reach outside the row */
+  .t { position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s { display: flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 700; color: var(--c); position: relative; }
+  .d { position: relative; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+  .ty { display: none; gap: 2px; }
+  .ty i { width: 3px; height: 3px; border-radius: 50%; background: var(--c); animation: ty 1s infinite; }
+  .ty i:nth-child(2) { animation-delay: .15s; } .ty i:nth-child(3) { animation-delay: .3s; }
+  @keyframes ty { 0%, 60%, 100% { transform: none; opacity: .4; } 30% { transform: translateY(-3px); opacity: 1; } }
+  .z { display: none; position: absolute; right: 8px; top: 2px; font-size: 9px; font-weight: 800; color: var(--c); }
+  @property --a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+
+  /* ================= looping effects ================= */
+  .fx-sweep::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--c) 32%, transparent) 50%, transparent 70%) 0 0 / 250% 100%; animation: sweep 2.2s ease-in-out infinite; }
+  @keyframes sweep { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+  .fx-orbit { border-color: transparent; background: linear-gradient(var(--card), var(--card)) padding-box, conic-gradient(from var(--a), transparent 0 65%, var(--c) 85%, transparent 100%) border-box; animation: orbit 2.4s linear infinite; }
+  @keyframes orbit { to { --a: 360deg; } }
+  .fx-breathe { animation: breathe 3.5s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .5; } }
+  .fx-ring { animation: ring 1.6s ease-out infinite; overflow: visible; }
+  @keyframes ring { from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--c) 60%, transparent); } to { box-shadow: 0 0 0 7px transparent; } }
+  .fx-caret::before { content: ""; position: absolute; left: 0; top: 5px; bottom: 5px; width: 3px; border-radius: 2px; background: var(--c); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .fx-wiggle { animation: wiggle 3s ease-in-out infinite; }
+  @keyframes wiggle { 0%, 80%, 100% { transform: none; } 84% { transform: translateX(-3px) rotate(-1deg); } 88% { transform: translateX(3px) rotate(1deg); } 92% { transform: translateX(-2px); } 96% { transform: translateX(1px); } }
+  .fx-ripple .d::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--c); animation: ripple 1.6s ease-out infinite; }
+  @keyframes ripple { from { transform: scale(1); opacity: .9; } to { transform: scale(3.4); opacity: 0; } }
+  .fx-sonar .d::before, .fx-sonar .d::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--c); animation: ripple 2s ease-out infinite; }
+  .fx-sonar .d::after { animation-delay: 1s; }
+  .fx-hatch::before { content: ""; position: absolute; inset: 0; z-index: -1; background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--c) 22%, transparent) 0 5px, transparent 5px 11px) 0 0 / 31px 31px; animation: hatch 1s linear infinite; }
+  @keyframes hatch { to { background-position: 31px 0; } }
+  .fx-hatchstill::before { content: ""; position: absolute; inset: 0; z-index: -1; background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--c) 20%, transparent) 0 5px, transparent 5px 11px); animation: breathe 4s ease-in-out infinite; }
+  .fx-pole::after { content: ""; position: absolute; inset: auto 0 0 0; height: 3px; background: repeating-linear-gradient(-45deg, var(--c) 0 5px, transparent 5px 10px) 0 0 / 28px 3px; animation: pole .8s linear infinite; }
+  @keyframes pole { to { background-position: 28px 0; } }
+  .fx-indet::after { content: ""; position: absolute; bottom: 0; left: 0; height: 2px; width: 35%; background: var(--c); border-radius: 2px; animation: indet 1.4s ease-in-out infinite; }
+  @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  .fx-march { border-style: dashed; animation: march 1.2s linear infinite; }
+  @keyframes march { 50% { border-color: color-mix(in oklab, var(--c) 85%, transparent); } }
+  .fx-glow { animation: glow 2s ease-in-out infinite; }
+  @keyframes glow { 50% { box-shadow: inset 0 0 14px color-mix(in oklab, var(--c) 55%, transparent); } }
+  .fx-dotblink .d { animation: blink 1.2s steps(1) infinite; }
+  .fx-spinner .d { background: none; border: 1.5px solid color-mix(in oklab, var(--c) 30%, transparent); border-top-color: var(--c); width: 7px; height: 7px; box-sizing: border-box; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .fx-heartbeat { animation: heart 1.8s ease-in-out infinite; }
+  @keyframes heart { 0%, 40%, 100% { transform: none; } 10%, 30% { transform: scale(1.035); } 20% { transform: scale(.99); } }
+  .fx-bounce .d { animation: bounce .9s ease-in-out infinite; }
+  @keyframes bounce { 50% { transform: translateY(-4px); } }
+  .fx-edgepulse::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); animation: breathe 1.6s ease-in-out infinite; }
+  .fx-bgshift::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--c) 25%, transparent), transparent, color-mix(in oklab, var(--c) 25%, transparent), transparent) 0 0 / 300% 100%; animation: bgshift 6s linear infinite; }
+  @keyframes bgshift { to { background-position: -300% 0; } }
+  .fx-typing .d { display: none; } .fx-typing .ty { display: inline-flex; }
+  .fx-float { animation: float 3s ease-in-out infinite; }
+  @keyframes float { 50% { transform: translateY(-2px); } }
+  .fx-zzz .z { display: block; animation: zzz 2.4s ease-out infinite; }
+  @keyframes zzz { from { transform: translate(0, 10px); opacity: 0; } 30% { opacity: 1; } to { transform: translate(6px, -4px); opacity: 0; } }
+  .fx-grey { filter: grayscale(1); opacity: .55; }
+  .fx-strike { opacity: .6; } .fx-strike .t::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: currentColor; }
+  .fx-underline::after { content: ""; position: absolute; left: 7px; bottom: 3px; height: 2px; width: 40%; background: var(--c); border-radius: 2px; transform-origin: left; animation: under 2s ease-in-out infinite; }
+  @keyframes under { 0% { transform: scaleX(.1); } 50% { transform: scaleX(2); } 100% { transform: scaleX(.1); } }
+  .fx-tilt { animation: tilt 3s ease-in-out infinite; }
+  @keyframes tilt { 0%, 70%, 100% { transform: none; } 78% { transform: rotate(-1.5deg); } 86% { transform: rotate(1.5deg); } 92% { transform: rotate(-.5deg); } }
+  .fx-scan::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 40%; background: linear-gradient(transparent, color-mix(in oklab, var(--c) 30%, transparent), transparent); animation: scan 1.8s linear infinite; }
+  @keyframes scan { from { transform: translateY(-100%); } to { transform: translateY(260%); } }
+  .fx-flicker { animation: flicker 2.4s linear infinite; }
+  @keyframes flicker { 0%, 18%, 22%, 25%, 53%, 57%, 100% { opacity: 1; } 20%, 24%, 55% { opacity: .35; } }
+  .fx-badge .s { width: fit-content; padding: 0 5px; border-radius: 9px; animation: badge 1.4s ease-in-out infinite; }
+  @keyframes badge { 50% { background: color-mix(in oklab, var(--c) 30%, transparent); } }
+  .fx-progdots::after { content: ""; position: absolute; bottom: 2px; left: 0; width: 5px; height: 5px; border-radius: 50%; background: var(--c); animation: progdot 1.8s ease-in-out infinite; }
+  @keyframes progdot { from { left: 2%; } to { left: 94%; } }
+  .fx-titleshimmer .t { opacity: .75; }
+  .fx-titleshimmer .t::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 20%, rgb(255 255 255 / .35) 50%, transparent 80%) 0 0 / 200% 100%; animation: tshim 1.3s linear infinite; }
+  @keyframes tshim { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .fx-greybreathe { filter: grayscale(1); animation: gb 5s ease-in-out infinite; }
+  @keyframes gb { 50% { opacity: .35; } }
+
+  /* ================= one-off effects (class .play replays) ================= */
+  .fx-shake.play { animation: shake .5s ease-in-out; }
+  @keyframes shake { 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+  .fx-flash.play { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background: color-mix(in oklab, var(--c) 55%, var(--card)); } to { background: var(--card); } }
+  .fx-strikedraw .t::after { content: ""; position: absolute; left: 0; top: 50%; height: 1.5px; width: 100%; background: var(--c); transform: scaleX(0); transform-origin: left; }
+  .fx-strikedraw.play .t::after { animation: draw .6s ease-out forwards; }
+  @keyframes draw { to { transform: scaleX(1); } }
+  .fx-jolt.play { animation: jolt .45s cubic-bezier(.3, 2, .5, 1); }
+  @keyframes jolt { 30% { transform: translateY(3px) scale(.98); } }
+  .fx-stamp.play { animation: stamp .5s cubic-bezier(.2, 1.6, .4, 1); }
+  @keyframes stamp { from { transform: scale(1.15); box-shadow: 0 6px 14px rgb(0 0 0 / .4); } to { transform: none; } }
+  .fx-sunrise.play::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(120% 150% at 50% 140%, color-mix(in oklab, var(--c) 60%, transparent), transparent 60%); animation: sunrise 1.6s ease-out both; }
+  @keyframes sunrise { from { transform: translateY(60%); opacity: 0; } 40% { opacity: 1; } to { transform: none; opacity: 0; } }
+  .fx-bouncein.play { animation: bouncein .7s cubic-bezier(.3, 1.8, .5, 1); }
+  @keyframes bouncein { from { transform: scale(.85); opacity: 0; } }
+  .fx-glowout.play { animation: glowout 1.4s ease-out; overflow: visible; }
+  @keyframes glowout { 20% { box-shadow: 0 0 14px 3px color-mix(in oklab, var(--c) 70%, transparent); } }
+  .fx-zoomin.play { animation: zoomin .5s ease-out; }
+  @keyframes zoomin { from { transform: scale(.6); opacity: 0; } }
+  .fx-wipe.play::before { content: ""; position: absolute; inset: 0; z-index: -1; background: color-mix(in oklab, var(--c) 40%, transparent); animation: wipe 1.2s ease-out both; }
+  @keyframes wipe { from { clip-path: inset(100% 0 0 0); } 50% { clip-path: inset(0); opacity: 1; } to { clip-path: inset(0); opacity: 0; } }
+  .fx-fill.play::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, color-mix(in oklab, var(--c) 45%, transparent), transparent); transform-origin: left; animation: fill 1s ease-out both; }
+  @keyframes fill { from { transform: scaleX(0); } 70% { transform: scaleX(1); opacity: 1; } to { opacity: 0; } }
+  .fx-pop.play .s { animation: pop .5s cubic-bezier(.3, 1.8, .5, 1) both; }
+  @keyframes pop { from { transform: scale(.3); opacity: 0; } }
+  .fx-confetti.play .d::after { content: ""; position: absolute; left: 2px; top: 2px; width: 2px; height: 2px; border-radius: 50%;
+    box-shadow: 0 0 var(--c), 0 0 #facc15, 0 0 #38bdf8, 0 0 #f472b6, 0 0 var(--c), 0 0 #a78bfa; animation: confetti .9s ease-out both; }
+  @keyframes confetti { to { box-shadow: -12px -10px var(--c), 10px -12px #facc15, 14px 4px #38bdf8, -10px 8px #f472b6, 2px -15px var(--c), -15px -2px #a78bfa; opacity: 0; } }
+  .fx-check .s::after { content: "✓"; font-size: 11px; }
+  .fx-check.play .s::after { animation: pop .5s .2s cubic-bezier(.3, 1.8, .5, 1) both; }
+  .fx-burst.play { animation: burst .9s ease-out; overflow: visible; }
+  @keyframes burst { from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--c) 70%, transparent); } to { box-shadow: 0 0 0 9px transparent; } }
+  .fx-drop.play .d { animation: drop .6s cubic-bezier(.3, 1.6, .5, 1) both; }
+  @keyframes drop { from { transform: translateY(-16px) rotate(-40deg); opacity: 0; } }
+  .fx-flip.play { animation: flip .7s ease-in-out; }
+  @keyframes flip { 50% { transform: perspective(300px) rotateX(90deg); } }
+  .fx-outline.play { animation: outline 1.3s ease-out; }
+  @keyframes outline { 15% { border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); } }
+  .fx-slidein.play { animation: slidein .55s cubic-bezier(.2, .9, .3, 1.2) both; }
+  @keyframes slidein { from { transform: translateX(-24px); opacity: 0; } }
+  .fx-pulseonce.play { animation: heart 1s ease-in-out; }
+  .fx-fold.play { animation: fold 1.1s ease-in both; }
+  @keyframes fold { to { opacity: .35; transform: translateY(3px) scale(.95); filter: grayscale(1); } }
+  .fx-fadegrey.play { animation: fadegrey 1.2s ease-out both; }
+  @keyframes fadegrey { to { filter: grayscale(1); opacity: .45; } }
+  .fx-sink.play { animation: sink 1.2s ease-in both; }
+  @keyframes sink { 40% { transform: translateY(4px); } to { transform: translateY(2px); opacity: .45; } }
+  .fx-slideout.play { animation: slideout 1.2s ease-in both; }
+  @keyframes slideout { 50% { transform: translateX(18px); opacity: .2; } to { transform: none; opacity: .45; filter: grayscale(1); } }
+
+  .summary { margin-top: 18px; display: grid; gap: 6px; }
+  .summary textarea { font: 12px/1.5 ui-monospace, monospace; height: 120px; resize: vertical; padding: 8px; border-radius: 8px;
+    border: 1px solid var(--border, #d1d5db); background: var(--card, #fff); color: var(--foreground, #1d2129); }
+  .bar { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  .bar button { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--border, #d1d5db); background: var(--secondary, #f3f4f6); color: var(--foreground, #1d2129); }
+</style>
+</head>
+<body>
+<h1>Pick one animation per kind</h1>
+<p class="lede">Click an option to pick it (click again to unpick). One-off animations replay every 3 s here; in T3 they play once when a thread enters that state. Your picks are remembered in this browser and listed at the bottom: copy them into the chat.</p>
+
+<div id="out"></div>
+
+<div class="summary">
+  <div class="bar"><b id="count">0 / 19 picked</b><button id="copy" type="button">Copy picks</button><span id="copied" class="note"></span><button id="reset" type="button">Clear</button></div>
+  <textarea id="picks" readonly aria-label="Your picks"></textarea>
+</div>
+
+<script>
+  const C = { grey: "#94a3b8", blue: "#3b82f6", amber: "#f59e0b", indigo: "#6366f1", pink: "#ec4899", teal: "#14b8a6",
+              red: "#ef4444", sky: "#38bdf8", green: "#22c55e", violet: "#a78bfa" };
+  // [id, label, loop|once, color, [[effect, name] x5]]
+  const KINDS = [
+    ["Statuses", [
+      ["connecting", "Connecting", "loop", C.grey, [["march", "Dashed pulse"], ["flicker", "Flicker"], ["spinner", "Spinner"], ["indet", "Scanning line"], ["breathe", "Breathe"]]],
+      ["offline", "Offline", "loop", C.grey, [["grey", "Greyed (still)"], ["strike", "Struck out"], ["greybreathe", "Grey breathing"], ["flicker", "Dying flicker"], ["hatchstill", "Grey hatching"]]],
+      ["preparing", "Setting up", "loop", C.blue, [["pole", "Barber pole"], ["indet", "Progress line"], ["spinner", "Spinner"], ["progdots", "Travelling dot"], ["scan", "Scanner"]]],
+      ["working", "Working", "loop", C.blue, [["sweep", "Light sweep"], ["spinner", "Spinner"], ["glow", "Inner glow"], ["edgepulse", "Edge pulse"], ["bgshift", "Flowing tint"]]],
+      ["goal", "Goal", "loop", C.blue, [["orbit", "Orbiting light"], ["underline", "Growing line"], ["sonar", "Sonar"], ["heartbeat", "Heartbeat"], ["badge", "Glowing label"]]],
+      ["waiting", "Waiting", "loop", C.grey, [["breathe", "Breathe"], ["dotblink", "Blinking dot"], ["float", "Float"], ["edgepulse", "Edge pulse"], ["scan", "Slow scan"]]],
+      ["approval", "Approval", "loop", C.amber, [["ring", "Pulse ring"], ["glow", "Inner glow"], ["badge", "Glowing label"], ["wiggle", "Wiggle"], ["heartbeat", "Heartbeat"]]],
+      ["input", "Input", "loop", C.indigo, [["caret", "Blinking caret"], ["typing", "Typing dots"], ["bounce", "Bouncing dot"], ["edgepulse", "Edge pulse"], ["underline", "Growing line"]]],
+      ["action", "Needs you", "loop", C.pink, [["wiggle", "Wiggle"], ["tilt", "Tilt"], ["heartbeat", "Heartbeat"], ["ring", "Pulse ring"], ["sonar", "Sonar"]]],
+      ["request", "Request", "loop", C.teal, [["ripple", "Ripple"], ["sonar", "Sonar"], ["bounce", "Bouncing dot"], ["badge", "Glowing label"], ["float", "Float"]]],
+      ["limited", "Limited", "loop", C.amber, [["hatchstill", "Hatching"], ["hatch", "Moving hatching"], ["march", "Dashed pulse"], ["breathe", "Breathe"], ["flicker", "Flicker"]]],
+      ["failed", "Failed", "once", C.red, [["shake", "Shake"], ["flash", "Red flash"], ["strikedraw", "Strike-through"], ["jolt", "Jolt"], ["stamp", "Stamp"]]],
+      ["woke", "Woke", "once", C.sky, [["sunrise", "Sunrise"], ["bouncein", "Bounce in"], ["glowout", "Glow"], ["zoomin", "Zoom in"], ["wipe", "Wipe up"]]],
+      ["done", "Done", "once", C.green, [["fill", "Green sweep"], ["pop", "Label pop"], ["confetti", "Confetti"], ["check", "Check mark"], ["burst", "Ring burst"]]],
+    ]],
+    ["Placements", [
+      ["pinned", "Pinned", "once", C.violet, [["drop", "Pin drop"], ["stamp", "Stamp"], ["bouncein", "Bounce in"], ["flip", "Flip"], ["outline", "Outline flash"]]],
+      ["shelf", "Working shelf", "once", C.blue, [["slidein", "Slide in"], ["zoomin", "Zoom in"], ["wipe", "Wipe up"], ["bouncein", "Bounce in"], ["pulseonce", "Pulse"]]],
+      ["snoozed", "Snoozed", "loop", C.grey, [["zzz", "Drifting z"], ["grey", "Greyed (still)"], ["breathe", "Breathe"], ["float", "Float"], ["greybreathe", "Grey breathing"]]],
+      ["settled", "Settled", "once", C.grey, [["fold", "Shrink"], ["fadegrey", "Fade to grey"], ["sink", "Sink"], ["slideout", "Slide away"], ["flip", "Flip"]]],
+    ]],
+    ["Other", [
+      ["regen", "Renaming", "loop", C.grey, [["titleshimmer", "Title shimmer"], ["flicker", "Flicker"], ["typing", "Typing dots"], ["underline", "Growing line"], ["bgshift", "Flowing tint"]]],
+    ]],
+  ];
+  const ALL = KINDS.flatMap(([, ks]) => ks);
+  const KEY = "t3-thread-anim-picks";
+  let picks = {};
+  try { picks = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+
+  const chip = (k, fx, once) => `
+    <span class="wrap"><span class="chip fx-${fx}${once ? " once play" : ""}" style="--c:${k[3]}">
+      <span class="t">Shadow Compare Local Prod</span>
+      <span class="s"><span class="d"></span><span class="ty"><i></i><i></i><i></i></span>${k[1]}</span>
+      <span class="z">z</span>
+    </span></span>`;
+  document.getElementById("out").innerHTML = KINDS.map(([section, ks]) => `
+    <h2>${section}</h2>
+    ${ks.map((k) => `
+      <div class="kind" data-kind="${k[0]}">
+        <div class="klabel" id="kl-${k[0]}">${k[1]}<small>${k[2] === "once" ? "plays once" : "loops"}</small></div>
+        ${k[4].map(([fx, name], i) => `
+          <button class="opt" type="button" data-kind="${k[0]}" data-i="${i + 1}" aria-pressed="false"
+                  aria-label="${k[1]}: option ${i + 1}, ${name}">
+            ${chip(k, fx, k[2] === "once")}
+            <span class="oname">${i + 1}. ${name}</span>
+          </button>`).join("")}
+      </div>`).join("")}`).join("");
+
+  function render() {
+    for (const b of document.querySelectorAll(".opt")) b.setAttribute("aria-pressed", String(picks[b.dataset.kind] === +b.dataset.i));
+    const lines = [];
+    for (const k of ALL) {
+      document.getElementById(`kl-${k[0]}`).classList.toggle("picked", !!picks[k[0]]);
+      const i = picks[k[0]];
+      lines.push(`${k[1]}: ${i ? `${i} (${k[4][i - 1][1]})` : "—"}`);
+    }
+    document.getElementById("picks").value = lines.join("\n");
+    document.getElementById("count").textContent = `${Object.keys(picks).length} / ${ALL.length} picked`;
+    try { localStorage.setItem(KEY, JSON.stringify(picks)); } catch {}
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".opt");
+    if (b) {
+      const k = b.dataset.kind, i = +b.dataset.i;
+      if (picks[k] === i) delete picks[k]; else picks[k] = i;
+      render();
+    }
+  });
+  document.getElementById("copy").onclick = async () => {
+    const ta = document.getElementById("picks");
+    try { await navigator.clipboard.writeText(ta.value); document.getElementById("copied").textContent = "Copied"; }
+    catch { ta.select(); document.getElementById("copied").textContent = "Selected: press Ctrl+C"; }
+  };
+  document.getElementById("reset").onclick = () => { picks = {}; render(); };
+  render();
+
+  // Replay one-off animations every 3 s.
+  setInterval(() => {
+    for (const el of document.querySelectorAll(".once")) { el.classList.remove("play"); void el.offsetWidth; el.classList.add("play"); }
+  }, 3000);
+</script>
+</body>
+</html>

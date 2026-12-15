@@ -117,3 +117,145 @@
 #pc-swatch[data-empty] { border-style: dashed; }
 #pc-swatch[data-empty]::-webkit-color-swatch { opacity: 0; }
 #pc-swatch:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+/* ---------------------------------------------------------------------------
+   Thread animations (docs/spec-t3code-thread-animations.md).
+   content.js sets on each row: data-pc-status (kind), data-pc-section,
+   data-pc-play (one-offs, for 1.6 s), --pc-st (T3's status color), and marks
+   the status label span data-pc-status-label.
+   Layers, so status, placement and renaming never fight:
+     row ::before  working tint, offline/limited hatching, failed/woke/done one-offs
+     row ::after   connecting outline, setting-up bar, approval ring
+     row background-image  renaming shimmer
+     label ::before/::after  sonar rings, typing dots; label svg: blinking dot
+     row translate/scale   snoozed float, pinned flip, shelf slide-in
+     row filter    settled grey
+   Only transform-like props, opacity, background-position, box-shadow and
+   filter move; layout never changes. Overlays stay inside the row. */
+[data-pc-status], [data-pc-play] { position: relative; isolation: isolate; }
+[data-pc-status]::before, [data-pc-status]::after, [data-pc-play]::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+[data-pc-status-label] { position: relative; }
+
+/* Still forms: shown with or without reduced motion. */
+[data-pc-status="offline"]::before, [data-pc-status="limited"]::before {
+  content: "";
+  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--pc-st) 22%, transparent) 0 5px, transparent 5px 11px);
+}
+[data-pc-section="settled"] { filter: grayscale(1) opacity(.6); }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Connecting: dashed outline, breathing. */
+  [data-pc-status="connecting"]::after {
+    content: "";
+    border: 1px dashed var(--pc-st);
+    animation: pc-breathe 1.2s ease-in-out infinite;
+  }
+  /* Offline: the still hatching breathes slowly. */
+  [data-pc-status="offline"]::before { animation: pc-breathe 4s ease-in-out infinite; }
+  /* Setting up: barber pole along the bottom edge. */
+  [data-pc-status="preparing"]::after {
+    content: "";
+    inset: auto 0 0 0;
+    height: 3px;
+    background: repeating-linear-gradient(-45deg, var(--pc-st) 0 5px, transparent 5px 10px) 0 0 / 28px 3px;
+    animation: pc-pole .8s linear infinite;
+  }
+  /* Working: a tint flowing across the row. */
+  [data-pc-status="working"]::before {
+    content: "";
+    background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--pc-st) 22%, transparent), transparent, color-mix(in oklab, var(--pc-st) 22%, transparent), transparent) 0 0 / 300% 100%;
+    animation: pc-flow 6s linear infinite;
+  }
+  /* Goal, Needs you, Request: sonar rings from the status icon. */
+  :is([data-pc-status="goal"], [data-pc-status="action"], [data-pc-status="request"]) [data-pc-status-label]::before,
+  :is([data-pc-status="goal"], [data-pc-status="action"], [data-pc-status="request"]) [data-pc-status-label]::after {
+    content: "";
+    position: absolute;
+    left: 1px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    margin-top: -6px;
+    border-radius: 50%;
+    border: 1.5px solid var(--pc-st);
+    pointer-events: none;
+    animation: pc-ripple 2s ease-out infinite;
+  }
+  :is([data-pc-status="goal"], [data-pc-status="action"], [data-pc-status="request"]) [data-pc-status-label]::after { animation-delay: 1s; }
+  /* Waiting: blinking icon. */
+  [data-pc-status="waiting"] [data-pc-status-label] > svg { animation: pc-blink 1.2s steps(1) infinite; }
+  /* Approval: a ring pulsing inward from the row edge. */
+  [data-pc-status="approval"]::after { content: ""; animation: pc-ring 1.6s ease-out infinite; }
+  /* Input: three typing dots in place of the icon; the label text stays. */
+  [data-pc-status="input"] [data-pc-status-label] > svg { visibility: hidden; }
+  [data-pc-status="input"] [data-pc-status-label]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 14px;
+    height: 8px;
+    margin-top: -4px;
+    background:
+      radial-gradient(circle, var(--pc-st) 1.5px, transparent 2px) 0 4px / 4px 4px,
+      radial-gradient(circle, var(--pc-st) 1.5px, transparent 2px) 5px 4px / 4px 4px,
+      radial-gradient(circle, var(--pc-st) 1.5px, transparent 2px) 10px 4px / 4px 4px;
+    background-repeat: no-repeat;
+    animation: pc-typing 1s infinite;
+  }
+  /* Snoozed: slow float. `translate` leaves T3's drag transform alone. */
+  [data-pc-section="snoozed"] { animation: pc-float 3s ease-in-out infinite; }
+  /* Renaming: a light band over the row while T3 regenerates the title. */
+  [aria-busy="true"][data-sidebar-row] {
+    background-image: linear-gradient(90deg, transparent 20%, color-mix(in oklab, currentColor 14%, transparent) 50%, transparent 80%) !important;
+    background-size: 200% 100% !important;
+    background-repeat: no-repeat !important;
+    animation: pc-shimmer 1.3s linear infinite;
+  }
+
+  /* One-offs, played once when the state is entered. */
+  [data-pc-play~="failed"]::before { content: ""; animation: pc-flash 1.2s ease-out both; }
+  [data-pc-play~="woke"]::before { content: ""; animation: pc-glow 1.4s ease-out both; }
+  [data-pc-play~="done"]::before {
+    content: "";
+    background: linear-gradient(90deg, color-mix(in oklab, var(--pc-st) 45%, transparent), transparent);
+    transform-origin: left;
+    animation: pc-fill 1s ease-out both;
+  }
+  [data-pc-play~="pinned"] { animation: pc-flip .7s ease-in-out; }
+  [data-pc-play~="shelf"] { animation: pc-slidein .55s cubic-bezier(.2, .9, .3, 1.2) both; }
+  [data-pc-play~="settled"] { animation: pc-fadegrey 1.2s ease-out both; }
+}
+
+@keyframes pc-breathe { 50% { opacity: .35; } }
+@keyframes pc-pole { to { background-position: 28px 0; } }
+@keyframes pc-flow { to { background-position: -300% 0; } }
+@keyframes pc-ripple { from { transform: scale(1); opacity: .9; } to { transform: scale(2.6); opacity: 0; } }
+@keyframes pc-blink { 50% { opacity: 0; } }
+@keyframes pc-ring {
+  from { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--pc-st) 80%, transparent); }
+  to { box-shadow: inset 0 0 0 7px transparent; }
+}
+@keyframes pc-typing {
+  0%, 100% { background-position: 0 4px, 5px 4px, 10px 4px; }
+  20% { background-position: 0 0, 5px 4px, 10px 4px; }
+  40% { background-position: 0 4px, 5px 0, 10px 4px; }
+  60% { background-position: 0 4px, 5px 4px, 10px 0; }
+}
+@keyframes pc-float { 50% { translate: 0 -2px; } }
+@keyframes pc-shimmer { from { background-position: 200% 0; } to { background-position: -100% 0; } }
+@keyframes pc-flash {
+  from { background: color-mix(in oklab, var(--pc-st) 55%, transparent); }
+  to { background: transparent; }
+}
+@keyframes pc-glow { 20% { box-shadow: inset 0 0 14px 2px color-mix(in oklab, var(--pc-st) 70%, transparent); } }
+@keyframes pc-fill { from { transform: scaleX(0); } 70% { transform: scaleX(1); opacity: 1; } to { transform: scaleX(1); opacity: 0; } }
+@keyframes pc-flip { 50% { scale: 1 .1; } }
+@keyframes pc-slidein { from { translate: -24px 0; opacity: 0; } }
+@keyframes pc-fadegrey { from { filter: none; } }

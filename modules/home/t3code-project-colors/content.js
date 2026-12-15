@@ -9,12 +9,19 @@ const SEL = {
   row: '[data-sidebar-row][role="button"][aria-label]:not([data-sidebar-row$=":more"])',
 };
 const PROJECT_PREFIX = "New thread in ";
+// Status label inside a row: T3's own text node holds "Working", "Done"...
+// Not in SEL: a sidebar with no running thread has none.
+const STATUS_LABEL = "span.inline-flex.font-medium";
+const STATUS_ONCE = new Set(["failed", "woke", "done"]);
+const SECTION_ONCE = { pinned: "pinned", working: "shelf", settled: "settled" };
+const PLAY_MS = 1600; // longest one-off is 1.4 s
 const LOG = "[t3-project-colors]";
 
 const root = document.documentElement;
 let picks = {};
 let defaults = { tint: PC.DEFAULT_TINT, projects: {} };
 let pending = false;
+const changed = PC.changeTracker();
 
 const asset = (path) => fetch(chrome.runtime.getURL(path), { cache: "no-store" });
 
@@ -42,7 +49,8 @@ async function init() {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["aria-label"],
+    attributeFilter: ["aria-label", "data-sidebar-section"],
+    characterData: true, // "Setting up" -> "Working" -> "Goal" keep the same icon
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.picks) {
@@ -90,11 +98,56 @@ function update() {
     // Rows only merge inside one sidebar group (a project folder when grouped).
     return `${row.dataset.sidebarParent ?? ""}|${rowColor}`;
   });
+  rows.forEach(animateRow);
   PC.runEdges(keys).forEach(({ first, last }, i) => {
     toggleIfChanged(rows[i], "data-pc-first", first);
     toggleIfChanged(rows[i], "data-pc-last", last);
   });
   placeSwatch(project, color);
+}
+
+// Marks the row with its status kind and section; CSS animates on those.
+function animateRow(row) {
+  let label = null;
+  let kind = null;
+  for (const span of row.querySelectorAll(STATUS_LABEL)) {
+    const text = [...span.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
+    kind = PC.statusKind(text);
+    if (kind) {
+      label = span;
+      break;
+    }
+  }
+  setAttr(row, "data-pc-status", kind);
+  if (label) {
+    toggleIfChanged(label, "data-pc-status-label", true);
+    const color = getComputedStyle(label).color; // T3's own status color, theme-aware
+    if (row.style.getPropertyValue("--pc-st") !== color) row.style.setProperty("--pc-st", color);
+  }
+  const section = row.closest("li[data-thread-item]")?.dataset.sidebarSection ?? null;
+  setAttr(row, "data-pc-section", section);
+
+  const key = row.dataset.sidebarRow;
+  if (!key) return;
+  if (changed(`s:${key}`, kind) && STATUS_ONCE.has(kind)) play(row, kind);
+  if (changed(`p:${key}`, section) && SECTION_ONCE[section]) play(row, SECTION_ONCE[section]);
+}
+
+// One-offs: a token in data-pc-play for PLAY_MS, then removed.
+function play(row, token) {
+  const tokens = (row.dataset.pcPlay ?? "").split(" ").filter((t) => t && t !== token);
+  row.dataset.pcPlay = [...tokens, token].join(" ");
+  setTimeout(() => {
+    const rest = (row.dataset.pcPlay ?? "").split(" ").filter((t) => t && t !== token);
+    if (rest.length) row.dataset.pcPlay = rest.join(" ");
+    else delete row.dataset.pcPlay;
+  }, PLAY_MS);
+}
+
+function setAttr(el, attr, value) {
+  if (value === null) {
+    if (el.hasAttribute(attr)) el.removeAttribute(attr);
+  } else if (el.getAttribute(attr) !== value) el.setAttribute(attr, value);
 }
 
 function toggleIfChanged(el, attr, on) {
