@@ -28,6 +28,10 @@
 #     Connect relays through relay.t3.codes via a cloudflared tunnel; the
 #     wrapper below points it at nixpkgs' cloudflared instead of letting it
 #     download its own.
+#
+# Per-project colors for the hosted app live in ./t3code-project-colors/, an
+# unpacked Chrome extension loaded straight from this checkout (no Nix
+# wiring; see docs/spec-t3code-project-colors.md).
 {
   config,
   pkgs,

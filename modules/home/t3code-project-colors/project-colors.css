@@ -1,0 +1,46 @@
+/* Injected by content.js as a <style>, so edits show on a page reload.
+   Tints are layered over T3's own backgrounds, so light and dark both work. */
+
+:root[data-pc-project] [data-workspace-area="conversation"],
+:root[data-pc-project] header[data-chat-header],
+:root[data-pc-project] [data-chat-composer-surface] {
+  background-image: linear-gradient(
+    color-mix(in oklab, var(--pc-color) var(--pc-tint, 12%), transparent),
+    color-mix(in oklab, var(--pc-color) var(--pc-tint, 12%), transparent)
+  ) !important;
+}
+
+/* The header also gets a colored bottom edge, readable even at low tint. */
+:root[data-pc-project] header[data-chat-header] {
+  box-shadow: inset 0 -2px 0 var(--pc-color) !important;
+}
+
+/* Each sidebar row carries its own project's color. */
+[data-pc-row] {
+  background-image: linear-gradient(
+    color-mix(in oklab, var(--pc-row) var(--pc-tint, 12%), transparent),
+    color-mix(in oklab, var(--pc-row) var(--pc-tint, 12%), transparent)
+  ) !important;
+  box-shadow: inset 3px 0 0 var(--pc-row) !important;
+}
+
+/* Swatch next to the project name in the chat header. */
+#pc-swatch {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  align-self: center;
+  inline-size: 14px;
+  block-size: 14px;
+  margin-inline: 6px;
+  padding: 0;
+  border: 1px solid color-mix(in oklab, currentColor 40%, transparent);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+#pc-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+#pc-swatch::-webkit-color-swatch { border: none; border-radius: 50%; }
+#pc-swatch[data-empty] { border-style: dashed; }
+#pc-swatch[data-empty]::-webkit-color-swatch { opacity: 0; }
+#pc-swatch:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

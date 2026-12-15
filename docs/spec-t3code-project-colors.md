@@ -1,0 +1,172 @@
+# Spec: T3 Code project colors — V1
+
+Status: approved (2026-12-15, autopilot; design updated after the live-DOM check below)
+
+## Objective
+
+In T3 Code every project looks the same, so it is easy to type into the wrong
+one. V1 gives each project its own color, picked in T3 Code's interface, and
+tints four areas with it whenever a thread of that project is open:
+
+1. Conversation background
+2. Sidebar thread rows of that project (every row is tinted by its own project)
+3. Top toolbar
+4. Composer (message box)
+
+T3 Code's theme system cannot add interface controls and has no per-project
+hook, and the daily client is the hosted `https://app.t3.codes` (fish alias
+`t3code`), which a local patch cannot reach. So V1 is an **unpacked Chrome
+extension** kept in this repo and loaded straight from the checkout.
+
+User stories:
+
+1. In the chat header, next to the project name, I see a small color swatch.
+   Clicking it opens a color picker; picking a color tints the four areas at
+   once. Alt+click on the swatch resets it.
+2. When I open a thread, the tint follows that thread's project. A project
+   with no color shows stock T3 Code.
+3. My picks live only in this Chrome profile. Default colors live in the repo
+   (`defaults.json`) and apply until I override them.
+4. While building, I edit a file in the repo and see the change in about
+   2 seconds, with no `nh os switch` and no extension-page clicks.
+
+## Tech Stack
+
+- Chrome extension, Manifest V3, plain JavaScript (ES2022), no build step,
+  no dependencies
+- `chrome.storage.local` for local picks
+- CSS with `color-mix()` so tints follow T3's light and dark palettes
+- Tests: Node's built-in runner (`node --test`), no packages
+
+## Commands
+
+```
+Test:    nix-shell -p nodejs --command "node --test 'modules/home/t3code-project-colors/test/*.test.js'"
+Load:    chrome://extensions → Developer mode → Load unpacked → modules/home/t3code-project-colors/
+Reload:  Alt+Shift+R in the T3 tab (reloads the extension, then the tab)
+Lint:    nix-shell -p nodejs --command "node --check modules/home/t3code-project-colors/*.js"
+```
+
+No Nix rebuild in any loop: Chrome reads the folder from the checkout. Google
+Chrome dropped `--load-extension`, so loading is a one-time manual step.
+
+## Project Structure
+
+```
+modules/home/t3code-project-colors/
+  manifest.json        MV3; content script on https://app.t3.codes/*; Alt+Shift+R command
+  background.js        Service worker: Alt+Shift+R → chrome.runtime.reload() + tab reload
+  content.js           Finds the open project, sets attributes, injects the picker
+  colors.js            Pure logic: merge defaults and picks, validate hex (tested)
+  project-colors.css   The four tint rules, keyed on attributes content.js sets
+  defaults.json        Repo defaults: { "tint": 12, "projects": { "<projectKey>": "#hex" } }
+  test/colors.test.js  node --test cases for colors.js
+docs/spec-t3code-project-colors.md   This file
+```
+
+`modules/home/t3code.nix` gets a one-line comment pointing at the folder.
+No Nix module change is needed.
+
+## Code Style
+
+Match the repo: small files, comments only for the why. Content script talks
+to the page through two attributes on `<html>`, never through T3 internals:
+
+```js
+// content.js
+const root = document.documentElement;
+function apply(projectKey, color) {
+  if (color) {
+    root.dataset.pcProject = projectKey;
+    root.style.setProperty("--pc-color", color);
+  } else {
+    delete root.dataset.pcProject;
+    root.style.removeProperty("--pc-color");
+  }
+}
+```
+
+```css
+/* project-colors.css */
+:root[data-pc-project] [data-workspace-area="conversation"] {
+  background: color-mix(in oklab, var(--pc-color) var(--pc-tint), transparent) !important;
+}
+```
+
+## Design
+
+- **Project identity:** the project's display name. The sidebar here is a
+  flat list (no `[data-project-folder]` groups), the URL is
+  `/<environmentId>/<threadId>` with no project in it, and the only project
+  marker in the page is its name: the header button
+  `aria-label="New thread in <name>"` and each sidebar row's
+  `aria-label="<title>, <name>"`. Renaming a project drops its color.
+- **Hooks (checked live, T3 0.1.17-nightly.20261214):**
+  `[data-workspace-area="conversation"]`, `header[data-chat-header]`,
+  `[data-chat-composer-surface]`, sidebar rows
+  `[data-testid="sidebar-row-card"][aria-label]`.
+- **Change detection:** one `MutationObserver` on `<body>`, coalesced to one
+  update per animation frame.
+- **Color resolution:** local pick, else `defaults.json`, else none.
+  Reset deletes the local pick, so the repo default shows again.
+- **Picker:** a 14 px swatch injected after the project name in the chat
+  header, backed by a hidden native `<input type="color">`. Saved on change;
+  Alt+click resets to the repo default.
+- **Live CSS:** `content.js` fetches `project-colors.css` from the extension
+  and injects it as a `<style>`, so a CSS edit needs only a page reload.
+- **Broken-hook warning:** if any expected hook is missing 5 s after load, log one `console.warn` naming the
+  missing ones, so a T3 update that renames them is visible.
+  Hooks checked: conversation area, chat header, composer surface, sidebar rows.
+
+## Testing Strategy
+
+- **Unit (`node --test`):** `colors.js`: pick beats default; Reset falls back
+  to default; invalid hex rejected; unknown project → none; tint clamped 0–40.
+- **Manual (live app):** run the success criteria below in
+  `https://app.t3.codes`, light and dark mode, with at least two projects.
+- No DOM test harness: the DOM is T3's and changes nightly; the
+  broken-hook warning covers that instead.
+
+## Boundaries
+
+- **Always:** keep picks in `chrome.storage.local` only; keep every T3
+  selector in one constant block at the top of `content.js`; run the unit
+  tests before asking to commit.
+- **Ask first:** adding a dependency or build step; widening matches beyond
+  `app.t3.codes`; touching `modules/home/t3code.nix` beyond a comment;
+  committing (core git rules apply).
+- **Never:** call T3's server or APIs; read or send thread content; request
+  host permissions beyond `app.t3.codes`; touch the existing `tasks/plan.md`
+  and `tasks/todo.md` (they belong to other work in progress).
+
+## Success Criteria
+
+1. With the extension loaded, the chat header shows a swatch next to the
+   project name; choosing `#22c55e` tints the four areas within 1 s.
+2. Opening a thread of another project switches the tint, or clears it if
+   that project has no color, within 1 s and without a page reload.
+3. A project listed in `defaults.json` shows its color with no local pick;
+   Alt+click on a picked project's swatch brings the default back.
+4. Picks survive a Chrome restart; `defaults.json` is unchanged by picking.
+5. Text in all four areas stays readable in light and dark mode at the
+   default tint (12 %).
+6. Editing `project-colors.css` shows after a page reload; editing a JS file
+   shows after Alt+Shift+R. No rebuild in either case.
+7. `node --test` passes.
+8. Removing the extension restores stock T3 Code with nothing left behind.
+
+## Out of Scope (Deferred)
+
+- Local interface `http://127.0.0.1:3773`: one manifest line, but you chose
+  the hosted app only.
+- Desktop app and mobile: no extension support.
+- Syncing picks across machines: picks are meant to stay local.
+- Per-area colors or per-area tint strength: one color and one tint in V1.
+- Seeding defaults from T3's project icon color: needs a hook not yet found.
+
+## Resolved Questions
+
+1. `projectKey` is not in the page (flat sidebar, no project in the URL);
+   the project name is used instead, so a rename drops the color.
+2. Hooks confirmed in the live DOM (see Design).
+3. `defaults.json` starts with an empty `projects` map (autopilot assumption).
