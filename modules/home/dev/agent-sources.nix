@@ -112,11 +112,11 @@
     context-mode = {
       owner = "mksglu";
       repo = "context-mode";
-      rev = "4eda4698fd90dd7b26769fe568d42031efba2878";
-      hash = "sha256-+kHkytVrhpmrwgXHxpq1svZqKsXGx2rjwZafEdzdfbI=";
+      rev = "f466969ed16f076fc87f08e1d3565e821c8a9522";
+      hash = "sha256-hAkoF1wnTw1h0xwLVABvXjXDVIv5+BPeg3Qa3Q/enlY=";
       plugins = {
         context-mode = {
-          version = "2.2.18";
+          version = "2.2.20";
           # Upstream moved the plugin out of the repo root in v2.2.x.
           pluginSubpath = "plugins/claude-code";
           skillsSubpath = "skills";
