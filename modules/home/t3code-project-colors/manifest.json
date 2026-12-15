@@ -2,26 +2,50 @@
   "manifest_version": 3,
   "name": "T3 Code project colors",
   "version": "1.0.0",
-  "description": "Tints T3 Code by project. Pick a color with the swatch next to the project name in the chat header; picks stay in this Chrome profile.",
-  "permissions": ["storage"],
-  "host_permissions": ["https://app.t3.codes/*"],
-  "background": { "service_worker": "background.js" },
+  "description": "Tints T3 Code by project (app.t3.codes and the local server on port 3773). Pick a color with the swatch next to the project name in the chat header; picks stay in this Chrome profile.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://app.t3.codes/*",
+    "http://localhost:3773/*",
+    "http://127.0.0.1:3773/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
-      "matches": ["https://app.t3.codes/*"],
-      "js": ["colors.js", "content.js"],
+      "matches": [
+        "https://app.t3.codes/*",
+        "http://localhost:3773/*",
+        "http://127.0.0.1:3773/*"
+      ],
+      "js": [
+        "colors.js",
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["project-colors.css", "defaults.json"],
-      "matches": ["https://app.t3.codes/*"]
+      "resources": [
+        "project-colors.css",
+        "defaults.json"
+      ],
+      "matches": [
+        "https://app.t3.codes/*",
+        "http://localhost:3773/*",
+        "http://127.0.0.1:3773/*"
+      ]
     }
   ],
   "commands": {
     "reload-extension": {
-      "suggested_key": { "default": "Alt+Shift+R" },
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
       "description": "Development: reload the extension and the T3 Code tabs"
     }
   }

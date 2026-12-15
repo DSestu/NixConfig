@@ -5,7 +5,8 @@ const SEL = {
   projectButton: 'header[data-chat-header] button[aria-label^="New thread in "]',
   conversation: '[data-workspace-area="conversation"]',
   composer: "[data-chat-composer-surface]",
-  row: '[data-testid="sidebar-row-card"][aria-label]',
+  // Thread rows in every sidebar layout (cards, slim, grouped by project).
+  row: '[data-sidebar-row][role="button"][aria-label]:not([data-sidebar-row$=":more"])',
 };
 const PROJECT_PREFIX = "New thread in ";
 const LOG = "[t3-project-colors]";
@@ -33,7 +34,9 @@ async function init() {
   style.id = "pc-style";
   style.textContent = css;
   document.head.append(style);
-  root.style.setProperty("--pc-tint", `${PC.clampTint(defaults.tint)}%`);
+  const tint = PC.clampTint(defaults.tint);
+  root.style.setProperty("--pc-tint", `${tint}%`);
+  root.style.setProperty("--pc-tint-n", String(tint)); // unitless, for the dark-mode multiplier
 
   new MutationObserver(schedule).observe(document.body, {
     childList: true,
@@ -79,11 +82,23 @@ function update() {
   const color = PC.resolveColor(project, picks, defaults);
   setColor(root, "--pc-color", "data-pc-project", color);
 
-  for (const row of document.querySelectorAll(SEL.row)) {
-    const rowProject = PC.projectFromRowLabel(row.getAttribute("aria-label"));
-    setColor(row, "--pc-row", "data-pc-row", PC.resolveColor(rowProject, picks, defaults));
-  }
+  const rows = [...document.querySelectorAll(SEL.row)];
+  const keys = rows.map((row) => {
+    const rowColor = PC.resolveColor(PC.projectFromRowLabel(row.getAttribute("aria-label")), picks, defaults);
+    setColor(row, "--pc-row", "data-pc-row", rowColor);
+    if (!rowColor) return null;
+    // Rows only merge inside one sidebar group (a project folder when grouped).
+    return `${row.dataset.sidebarParent ?? ""}|${rowColor}`;
+  });
+  PC.runEdges(keys).forEach(({ first, last }, i) => {
+    toggleIfChanged(rows[i], "data-pc-first", first);
+    toggleIfChanged(rows[i], "data-pc-last", last);
+  });
   placeSwatch(project, color);
+}
+
+function toggleIfChanged(el, attr, on) {
+  if (el.hasAttribute(attr) !== on) el.toggleAttribute(attr, on);
 }
 
 function placeSwatch(project, color) {
