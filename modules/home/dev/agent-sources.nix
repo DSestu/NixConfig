@@ -99,11 +99,11 @@
     impeccable = {
       owner = "pbakaus";
       repo = "impeccable";
-      rev = "a328db604d6a90b52baf19e1a9258dd468e479c1";
-      hash = "sha256-UlfT9CZofAhnJCIUUW90NZl8a2cJk+YYMqtxaMKXfiA=";
+      rev = "476a2f7f355f3787f9239d553344305d546c070d";
+      hash = "sha256-b2egKBND/Q5l3Ifone86Y7BDtbU9LD4C6vU4TA1AwYA=";
       plugins = {
         impeccable = {
-          version = "4.13.8";
+          version = "4.13.16";
           pluginSubpath = "plugin";
           skillsSubpath = "skills";
         };
