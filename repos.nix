@@ -9,7 +9,7 @@
   yazi-plugins = {
     owner = "yazi-rs";
     repo = "plugins";
-    rev = "a2dbdf04ea1468f5439b038277ff225b79870911";
-    hash = "sha256-x3WEmktEOMEJWgHyxYqpVmBrDQfX1VAC1IzkAGqXJaY=";
+    rev = "67cefda7b8084fccc4ae13a1c0dc8c797aecfd94";
+    hash = "sha256-WYRPfkh0KQJ8Syew2OgF5nJtFs2Fa3jtXimrtcK6MjE=";
   };
 }
