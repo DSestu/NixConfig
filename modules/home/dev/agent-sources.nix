@@ -141,8 +141,8 @@
     awesome-gamedev-agent-skills = {
       owner = "gamedev-skills";
       repo = "awesome-gamedev-agent-skills";
-      rev = "badbc5682364339aa7976984c8348c8a754c2671";
-      hash = "sha256-xYsVV+HB1AJeg1DBM3cwEnhDSu2TiHVwhZc3ZzIDL0c=";
+      rev = "4a1a306d4edd3b7668012d3f5a2849246ed5be10";
+      hash = "sha256-r3Jc+THntJohaTJdA8/6mgqdmNlvn27eQJsZJ0XtFkQ=";
       plugins = {
         gamedev = {
           version = "2.0.0";
