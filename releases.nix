@@ -26,8 +26,8 @@
     owner = "pingdotgg";
     repo = "t3code";
     prerelease = true;
-    version = "0.1.17-nightly.20261214.6233";
+    version = "0.1.18-nightly.20261221.6559";
     url = "https://github.com/${owner}/${repo}/releases/download/v${version}/t3-${version}-linux-x64.tar.gz";
-    hash = "sha256-TrAWQ8QcqqXxx81FHVg5waAwKw9cPrZAgsfFEJZpExU=";
+    hash = "sha256-IZx26Q5MEHcDse9/o4jjmp7hnvfSx3XPz7mfW1LU2ns=";
   };
 }
