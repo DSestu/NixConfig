@@ -70,12 +70,12 @@
         title = "Total CPU Use";
         displayStyle = "org.kde.ksysguard.linechart";
         position = {
-          horizontal = 30;
-          vertical = 46;
+          horizontal = 32;
+          vertical = 48;
         };
         size = {
-          width = 436;
-          height = 324;
+          width = 416;
+          height = 304;
         };
         sensors = [
           {
@@ -93,12 +93,12 @@
         title = "Memory Usage";
         displayStyle = "org.kde.ksysguard.linechart";
         position = {
-          horizontal = 542;
-          vertical = 46;
+          horizontal = 480;
+          vertical = 48;
         };
         size = {
-          width = 436;
-          height = 324;
+          width = 416;
+          height = 304;
         };
         sensors = [
           {
@@ -116,12 +116,12 @@
         title = "Network Speed";
         displayStyle = "org.kde.ksysguard.linechart";
         position = {
-          horizontal = 1054;
-          vertical = 46;
+          horizontal = 928;
+          vertical = 48;
         };
         size = {
-          width = 420;
-          height = 324;
+          width = 416;
+          height = 304;
         };
         sensors = [
           {
@@ -142,12 +142,12 @@
         title = "Hard Disk Activity";
         displayStyle = "org.kde.ksysguard.linechart";
         position = {
-          horizontal = 1502;
-          vertical = 46;
+          horizontal = 1376;
+          vertical = 48;
         };
         size = {
-          width = 276;
-          height = 324;
+          width = 416;
+          height = 304;
         };
         sensors = [
           {

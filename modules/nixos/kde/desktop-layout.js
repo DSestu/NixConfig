@@ -13,10 +13,10 @@ const REF = { width: 1800, height: 1125 };
 // x, y, width, height in reference pixels; keyed by plugin, or by title for
 // system monitors (on NixOS they all share one plugin id).
 const LAYOUT = {
-  "Total CPU Use":                  [30,   46,  436, 324],
-  "Memory Usage":                   [542,  46,  436, 324],
-  "Network Speed":                  [1054, 46,  420, 324],
-  "Hard Disk Activity":             [1502, 46,  276, 324],
+  "Total CPU Use":                  [32,   48,  416, 304],
+  "Memory Usage":                   [480,  48,  416, 304],
+  "Network Speed":                  [928,  48,  416, 304],
+  "Hard Disk Activity":             [1376, 48,  416, 304],
   "Disk Usage":                     [1406, 398, 372, 180],
   "org.kde.plasma.battery":         [110,  542, 532, 500],
   "org.kde.plasma.cameraindicator": [910,  654, 68,  68],
