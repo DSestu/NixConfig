@@ -168,12 +168,12 @@
         title = "Disk Usage";
         displayStyle = "org.kde.ksysguard.horizontalbars";
         position = {
-          horizontal = 1406;
-          vertical = 398;
+          horizontal = 1376;
+          vertical = 384;
         };
         size = {
-          width = 372;
-          height = 180;
+          width = 416;
+          height = 256;
         };
         sensors = [
           {
@@ -189,57 +189,57 @@
     {
       name = "org.kde.plasma.battery";
       position = {
-        horizontal = 110;
-        vertical = 542;
+        horizontal = 32;
+        vertical = 384;
       };
       size = {
-        width = 532;
-        height = 500;
+        width = 416;
+        height = 672;
       };
     }
     {
       name = "org.kde.plasma.cameraindicator";
       position = {
-        horizontal = 910;
-        vertical = 654;
+        horizontal = 1600;
+        vertical = 672;
       };
       size = {
-        width = 68;
-        height = 68;
+        width = 192;
+        height = 96;
       };
     }
     {
       # Shortcut cheat sheet (modules/home/kde-keys).
       name = "local.shortcuts";
       position = {
-        horizontal = 1006;
-        vertical = 606;
+        horizontal = 1376;
+        vertical = 672;
       };
       size = {
-        width = 516;
-        height = 132;
+        width = 192;
+        height = 96;
       };
     }
     {
       name = "org.kde.plasma.volume";
       position = {
-        horizontal = 686;
-        vertical = 766;
+        horizontal = 480;
+        vertical = 800;
       };
       size = {
-        width = 500;
-        height = 228;
+        width = 864;
+        height = 256;
       };
     }
     {
       name = "org.kde.kscreen";
       position = {
-        horizontal = 1214;
-        vertical = 766;
+        horizontal = 1376;
+        vertical = 800;
       };
       size = {
-        width = 500;
-        height = 244;
+        width = 416;
+        height = 256;
       };
     }
   ];
