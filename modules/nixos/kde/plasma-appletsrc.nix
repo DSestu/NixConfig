@@ -165,6 +165,66 @@
     }
     {
       systemMonitor = {
+        title = "Temperatures";
+        displayStyle = "org.kde.ksysguard.linechart";
+        position = {
+          horizontal = 480;
+          vertical = 384;
+        };
+        size = {
+          width = 416;
+          height = 384;
+        };
+        sensors = [
+          {
+            name = "cpu/all/maximumTemperature";
+            color = "39,119,255";
+            label = "CPU";
+          }
+          {
+            # Regex: the PCI address in the sensor id differs per machine.
+            name = "lmsensors/nvme-.*/temp1";
+            color = "255,175,39";
+            label = "SSD";
+          }
+        ];
+        settings."org.kde.ksysguard.linechart/General" = {
+          rangeAutoY = false;
+          rangeFromY = 20;
+          rangeToY = 100;
+        };
+      };
+    }
+    {
+      systemMonitor = {
+        title = "Top Applications";
+        displayStyle = "org.kde.ksysguard.applicationstable";
+        position = {
+          horizontal = 928;
+          vertical = 384;
+        };
+        size = {
+          width = 416;
+          height = 384;
+        };
+        settings."org.kde.ksysguard.applicationstable/General" = {
+          sortedColumns = ["appName" "usage" "memory"];
+          columnWidths = ["0.5" "0.22" "0.28"];
+          sortColumn = "usage";
+          columnDisplay = builtins.toJSON {
+            appName = "text";
+            usage = "text";
+            memory = "text";
+            netInbound = "hidden";
+            netOutbound = "hidden";
+            ioCharactersActuallyReadRate = "hidden";
+            ioCharactersActuallyWrittenRate = "hidden";
+          };
+        };
+      };
+    }
+    {
+      systemMonitor = {
         title = "Disk Usage";
         displayStyle = "org.kde.ksysguard.horizontalbars";
         position = {
