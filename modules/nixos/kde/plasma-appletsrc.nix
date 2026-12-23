@@ -197,8 +197,9 @@
     }
     {
       systemMonitor = {
-        title = "Top Applications";
-        displayStyle = "org.kde.ksysguard.applicationstable";
+        title = "Top Processes";
+        # Not applicationstable: its CGroup code can crash plasmashell (6.6.5).
+        displayStyle = "org.kde.ksysguard.processtable";
         position = {
           horizontal = 928;
           vertical = 384;
@@ -207,12 +208,12 @@
           width = 416;
           height = 384;
         };
-        settings."org.kde.ksysguard.applicationstable/General" = {
-          sortedColumns = ["appName" "usage" "memory"];
+        settings."org.kde.ksysguard.processtable/General" = {
+          sortedColumns = ["name" "usage" "memory"];
           columnWidths = ["0.5" "0.22" "0.28"];
           sortColumn = "usage";
           columnDisplay = builtins.toJSON {
-            appName = "text";
+            name = "text";
             usage = "text";
             memory = "text";
             netInbound = "hidden";

@@ -18,7 +18,7 @@ const LAYOUT = {
   "Network Speed":                  [928,  48,  416, 304],
   "Hard Disk Activity":             [1376, 48,  416, 304],
   "Temperatures":                   [480,  384, 416, 384],
-  "Top Applications":               [928,  384, 416, 384],
+  "Top Processes":                  [928,  384, 416, 384],
   "Disk Usage":                     [1376, 384, 416, 256],
   "org.kde.plasma.battery":         [32,   384, 416, 672],
   "org.kde.plasma.cameraindicator": [1600, 672, 192, 96],
