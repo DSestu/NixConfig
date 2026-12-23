@@ -17,12 +17,12 @@ const LAYOUT = {
   "Memory Usage":                   [480,  48,  416, 304],
   "Network Speed":                  [928,  48,  416, 304],
   "Hard Disk Activity":             [1376, 48,  416, 304],
-  "Disk Usage":                     [1406, 398, 372, 180],
-  "org.kde.plasma.battery":         [110,  542, 532, 500],
-  "org.kde.plasma.cameraindicator": [910,  654, 68,  68],
-  "local.shortcuts":                [1006, 606, 516, 132],
-  "org.kde.plasma.volume":          [686,  766, 500, 228],
-  "org.kde.kscreen":                [1214, 766, 500, 244],
+  "Disk Usage":                     [1376, 384, 416, 256],
+  "org.kde.plasma.battery":         [32,   384, 416, 672],
+  "org.kde.plasma.cameraindicator": [1600, 672, 192, 96],
+  "local.shortcuts":                [1376, 672, 192, 96],
+  "org.kde.plasma.volume":          [480,  800, 864, 256],
+  "org.kde.kscreen":                [1376, 800, 416, 256],
 };
 const RESOLUTIONS = [
   [1280, 720], [1280, 800], [1366, 768], [1440, 900], [1536, 864], [1600, 900],
