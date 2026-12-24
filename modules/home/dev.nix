@@ -30,6 +30,7 @@ in {
       ghidra # GUI + REA MCP's native-analysis provider (see dev/agent-sources.nix)
       bun
       nixd # Nix language server
+      ripgrep # `rg`, called by Claude Code and Cursor (and their scripts)
       tmux # required at runtime by dmux
       sesh # fuzzy tmux session picker (prefix+S; fzf comes from dual/fish.nix)
       (callPackage ./dev/dmux {}) # agent multiplexer over tmux + git worktrees
