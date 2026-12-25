@@ -97,6 +97,9 @@ in {
     ".cursor/rules/skill-router.mdc" =
       mkRule "Skill router - pipeline, skill discovery, announce each skill"
       ./claude-files/rules/skill-router.md;
+    ".cursor/rules/frontend-quality.mdc" =
+      mkRule "Front-end quality - polished UI by default, visual check before done"
+      ./claude-files/rules/frontend-quality.md;
     ".cursor/rules/i-have-adhd.mdc".source = adhdRule;
 
     # ponytail's Claude Code plugin arms itself through a hook
