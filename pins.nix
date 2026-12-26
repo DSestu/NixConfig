@@ -60,8 +60,8 @@
   # the nixpkgs flake PR. Restart t3code-serve after switching; the switch
   # doesn't, and the old server keeps running.
   t3code = {
-    # 0.1.8
-    rev = "d5cc6833999746cffdfe0598f7bc801a57b887a9";
-    hash = "sha256:08yyqnikwdgacdyxg29chdygmj3vn6l8zwpf0v470nnq3zpzz72s";
+    # 0.1.17
+    rev = "cdaea047fcab9e534ffff5011e32872ec500665d";
+    hash = "sha256:1rd6jj80i3n88mh6yrvaah60yx3pb0sf9bbd7sp7gnq0i4axgfys";
   };
 }
