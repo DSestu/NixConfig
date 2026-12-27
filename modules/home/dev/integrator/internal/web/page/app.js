@@ -2,34 +2,32 @@
 // Thread text is untrusted: it only ever reaches the page through textContent.
 
 const $ = (id) => document.getElementById(id);
-const SHORT_HISTORY = 8;
 
 const STATUS = {
   preparing: "Setting up", queued: "Queued", starting: "Starting", running: "Working", waiting: "Waiting",
   idle: "Idle", completed: "Done", interrupted: "Interrupted", failed: "Failed", cancelled: "Cancelled", rolled_back: "Rolled back",
 };
 const BUSY = new Set(["preparing", "queued", "starting", "running", "waiting"]);
-const REASON = {
-  input: "Waiting for your answer", request: "Waiting for your approval", failed: "The run failed. Open it to retry or stop.",
-};
+const REASON = { input: "Waiting for your answer", request: "Waiting for your approval", failed: "The run failed. Open it to retry or stop." };
 const FILE = { A: "added", M: "modified", D: "deleted", R: "renamed", T: "type changed", C: "copied", U: "conflict", "?": "new" };
-// 24-unit outlines, one stroke weight.
-const ICON = {
-  needs: "M12 3 2.5 20h19L12 3Zm0 7v4.5m0 2.7v.1",
-  working: "M12 3a9 9 0 1 0 9 9",
-  waiting: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4.5V12l3 2",
-  paused: "M9 6v12m6-12v12",
-  finished: "m5 12.5 4.5 4.5L19 7.5",
-  clash: "M4 5c8 0 8 14 16 14M4 19c3 0 5-2 6.5-4.5M20 5c-3 0-5 2-6.5 4.5",
-  expand: "m7 10 5 5 5-5",
-};
+const LOOSE = "~loose"; // the column of agents without a topic; no topic id looks like this
+const MIN = 60000, HOUR = 60 * MIN;
 
 let snapshot = null;
 let lost = false;
-let allHistory = false;
 let source = null;
 let toastTimer = 0;
-const rows = new Map(); // agent id -> its elements, kept so open rows and focus survive updates
+let picked = null; // topic the user opened; null follows whatever needs the user
+let open = null; // agent whose details are shown
+let tie = null; // collision whose text is shown
+let model = null;
+
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const width = () => document.body.clientWidth;
+const narrow = () => width() <= 900;
+const phone = () => width() <= 520;
+
+// ---- talking to the server
 
 // Clicks are only useful while somebody can act on them.
 const canAct = () => !lost && snapshot.agents.some((a) => a.integrator && !a.settled);
@@ -38,6 +36,7 @@ const runOf = (topic) => snapshot.runs[topic] || {};
 const linkOf = (topic) => snapshot.links[topic] || { merged: [], synced: [] };
 
 async function act(control, request) {
+  const focus = document.activeElement === control && control.dataset.focus;
   control.disabled = true;
   try {
     const res = await fetch("api/action", {
@@ -53,6 +52,8 @@ async function act(control, request) {
     return false;
   } finally {
     control.disabled = false;
+    // A disabled control loses the focus, and a snapshot may have replaced it meanwhile.
+    if (focus && document.activeElement === document.body) document.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
 }
 
@@ -62,49 +63,100 @@ function toast(text) {
   if (text) toastTimer = setTimeout(() => toast(""), 8000);
 }
 
-function button(text, focus, request) {
-  const b = el("button", "", text);
+// ---- small helpers
+
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  for (const c of children) if (c !== undefined && c !== null && c !== false && c !== "") node.append(c);
+  return node;
+}
+
+function svg(tag, attrs, parent) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  parent.append(node);
+  return node;
+}
+
+function button(className, focus, click, ...children) {
+  const b = el("button", className, ...children);
   b.type = "button";
   b.dataset.focus = focus;
-  if (request) b.addEventListener("click", () => act(b, request));
+  b.addEventListener("click", click);
   return b;
 }
 
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
+const send = (text, focus, request) => { const b = button("do", focus, () => act(b, request), text); return b; };
 
 function setText(node, text) {
   if (node.textContent !== text) node.textContent = text;
   node.hidden = text === "";
 }
 
-function icon() {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  const path = document.createElementNS(ns, "path");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  for (const [k, v] of Object.entries({ fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })) {
-    path.setAttribute(k, v);
-  }
-  svg.append(path);
-  return svg;
-}
-
-function ago(when) {
-  const s = Math.max(0, (Date.now() - new Date(when)) / 1000);
-  if (!Number.isFinite(s)) return "";
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  return `${Math.floor(s / 86400)} d`;
+function link(text, href, focus) {
+  const a = el("a", "do", text);
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noreferrer";
+  a.dataset.focus = focus;
+  return a;
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const msOf = (when) => new Date(when || NaN).getTime();
+
+function ago(when) {
+  const s = Math.max(0, (Date.now() - msOf(when)) / 1000);
+  if (!Number.isFinite(s)) return "";
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return plural(Math.floor(s / 86400), "day");
+}
+
+const hhmm = (when) => { const d = new Date(when); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+// A clock time says nothing about last week.
+const clock = (when) => (Date.now() - msOf(when) < 20 * HOUR ? hhmm(when) : ago(when));
+
+// Text that depends on the time of day is refreshed in place, without a new snapshot.
+const TICK = { ago, clock, waited: (at) => (ago(at) === "now" ? " waits for you" : ` has waited ${ago(at)} for you`), ran: (at) => ran(at) };
+const ran = (at) => { const s = Math.max(0, Math.round((Date.now() - msOf(at)) / 1000)); return s < 90 ? `${s} s` : `${Math.floor(s / 60)} min`; };
+function stamp(at, kind) {
+  const t = el("time");
+  t.dateTime = at || "";
+  t.dataset.kind = kind;
+  if (at) t.title = new Date(at).toLocaleString();
+  t.textContent = at ? TICK[kind](at) : "";
+  return t;
+}
+function tickTimes(root) {
+  for (const t of root.querySelectorAll("time[data-kind]")) {
+    const text = t.dateTime ? TICK[t.dataset.kind](t.dateTime) : "";
+    if (t.textContent !== text) t.textContent = text;
+  }
+}
+
+// Rebuilds a part only when its content changed. Focus, scroll and an open list survive.
+function rebuild(node, content, build) {
+  const key = JSON.stringify(content);
+  if (node.dataset.key === key) return false;
+  const active = node.contains(document.activeElement) ? document.activeElement : null;
+  if (active?.tagName === "SELECT") return false; // tried again on blur and on the next snapshot
+  node.dataset.key = key;
+  const focus = active?.dataset.focus;
+  const scrolled = new Map([...node.querySelectorAll("[data-scroll]")].map((n) => [n.dataset.scroll, n.scrollTop]));
+  node.replaceChildren(...[build()].flat().filter(Boolean));
+  for (const n of node.querySelectorAll("[data-scroll]")) n.scrollTop = scrolled.get(n.dataset.scroll) || 0;
+  if (focus) node.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  return true;
+}
+
+// ---- what the snapshot means
+
+const titleOf = (a) => a.title || a.worktree?.branch || a.worktree?.path.split("/").pop() || "Untitled";
+const providerOf = (a) => (/claude/i.test(a.provider) ? "Claude" : /cursor/i.test(a.provider) ? "Cursor" : /codex/i.test(a.provider) ? "Codex" : a.provider || "");
+const topicTitle = (id) => snapshot.plan.topics.find((t) => t.id === id)?.title || id;
 
 function groupOf(a) {
   if (a.needsYou) return "needs";
@@ -114,412 +166,726 @@ function groupOf(a) {
   return "finished";
 }
 
-function place(a) {
-  const w = a.worktree;
-  if (!w) return ["", ""];
-  const branch = w.detached ? "no branch" : w.branch;
-  if (a.sharedCheckout) return [branch, "Main checkout, shared"];
-  if (w.error) return [branch, "Could not read this worktree"];
-  const facts = [w.files.length ? `${plural(w.files.length, "file")} changed` : "No changes"];
-  if (w.ahead) facts.push(`${w.ahead} ahead`);
-  if (w.behind) facts.push(`${w.behind} behind`);
-  return [branch, facts.join(", ")];
-}
-
-function titleOf(a) {
-  return a.title || a.worktree?.branch || a.worktree?.path.split("/").pop() || "Untitled";
-}
-
-function openLink() {
-  const a = el("a", "open", "Open in T3");
-  a.target = "_blank";
-  a.rel = "noreferrer";
-  return a;
-}
-
-function createRow() {
-  const r = {
-    li: el("li", "row"), details: el("details"), summary: el("summary"), icon: icon(),
-    title: el("div", "title"), goal: el("div", "summary"), activity: el("div", "activity"), branch: el("div", "branch"), facts: el("div"), when: el("div", "when"),
-    clash: el("div", "clash"), subagents: el("ul", "subagents"),
-    more: el("div", "more"), message: el("p", "message"), asked: el("p", "asked"), controls: el("div", "controls"), pause: el("button"), move: el("select"), files: el("ul", "files"), note: el("p", "note"), links: [openLink(), openLink()],
-  };
-  const main = el("div");
-  main.append(r.title, r.goal, r.activity, r.clash);
-  const where = el("div", "place");
-  where.append(r.branch, r.facts);
-  const expand = icon();
-  expand.classList.add("expand");
-  expand.firstChild.setAttribute("d", ICON.expand);
-  r.summary.append(r.icon, main, where, r.when, expand);
-  // Scrollable, so the keyboard must be able to reach them.
-  r.message.tabIndex = r.files.tabIndex = 0;
-  r.files.setAttribute("aria-label", "Changed files");
-  r.subagents.setAttribute("aria-label", "Subagents");
-  r.pause.type = "button";
-  r.pause.addEventListener("click", () => act(r.pause, { kind: r.pause.value, agent: r.id }));
-  r.move.addEventListener("change", async () => {
-    await act(r.move, { kind: "move", agent: r.id, topic: r.move.value });
-    r.moveKey = ""; // back to what is really stored
-    render();
-  });
-  r.moveLabel = el("label", "", "Topic");
-  r.moveLabel.append(r.move);
-  r.controls.append(r.pause, r.moveLabel);
-  r.more.append(r.asked, r.message, r.subagents, r.files, r.note, r.controls);
-  r.controls.append(r.links[0]);
-  r.details.append(r.summary, r.more);
-  r.li.append(r.details, r.links[1]);
-  return r;
-}
-
-function updateRow(r, a, group) {
-  const state = a.threadId ? STATUS[a.status] || a.status || "Unknown" : "No thread found";
-  r.li.dataset.group = group;
-  r.li.toggleAttribute("data-spin", group === "working" && a.status !== "waiting" && a.status !== "queued");
-  const still = group === "working" && (a.status === "waiting" || a.status === "queued");
-  r.icon.firstChild.setAttribute("d", ICON[still ? "waiting" : group]);
-  setText(r.title, titleOf(a));
-  setText(r.activity, group === "needs" ? REASON[a.needsReason] || "Needs you" : 
-    a.status === "running" && a.activity ? a.activity : [state, a.activity].filter(Boolean).join(": "));
-  const summary = snapshot.plan.summaries[a.id];
-  // A summary is written now and then; say so when it is old.
-  const old = summary && Date.now() - new Date(summary.at) > 30 * 60000;
-  setText(r.goal, summary ? summary.text + (old ? ` (${ago(summary.at)} ago)` : "") : "");
-  const clashes = a.sharedCheckout ? [] : conflictsOf(a.worktree?.path);
-  setText(r.clash, clashes.length ? `Will conflict with ${clashes.map((p) => nameOfTree(p)).join(", ")}` : "");
-  const helpers = snapshot.plan.subagents.filter((s) => s.parentId === a.id);
-  r.subagents.hidden = helpers.length === 0;
-  r.subagents.replaceChildren(...helpers.map((s) => el("li", "", `Subagent: ${s.title}${s.status ? ` (${(STATUS[s.status] || s.status).toLowerCase()})` : ""}`)));
-  const [branch, facts] = place(a);
-  setText(r.branch, branch === titleOf(a) ? "" : branch);
-  r.branch.title = branch;
-  setText(r.facts, facts);
-  r.updatedAt = a.updatedAt;
-  setText(r.when, a.updatedAt ? ago(a.updatedAt) : "");
-
-  updateControls(r, a, group);
-  setText(r.message, a.lastMessage);
-  const files = a.sharedCheckout ? [] : a.worktree?.files || [];
-  const key = JSON.stringify(files);
-  if (r.fileKey !== key) {
-    r.fileKey = key;
-    r.files.replaceChildren(...files.map((f) => {
-      const li = el("li");
-      li.append(el("span", "", FILE[f.status] || f.status), el("div", "", f.path + (f.uncommitted ? " (not committed)" : "")));
-      return li;
-    }));
-  }
-  r.files.hidden = files.length === 0;
-  const notes = [];
-  if (a.worktree?.error) notes.push(`Git said: ${a.worktree.error}`);
-  if (a.worktree) notes.push(a.worktree.path);
-  if (a.provider) notes.push([a.provider, a.model].filter(Boolean).join(", "));
-  setText(r.note, notes.join(" · "));
-  for (const link of r.links) {
-    const ok = a.link.startsWith("https://");
-    link.hidden = !ok;
-    if (ok) link.href = a.link;
-    link.setAttribute("aria-label", `Open ${titleOf(a)} in T3`);
-  }
-}
-
-function updateControls(r, a, group) {
-  r.id = a.id;
-  const own = a.worktree && !a.sharedCheckout && !a.integrator;
-  const pausing = asked({ agent: a.id, kind: ["pause", "resume"] });
-  const moving = asked({ agent: a.id, kind: "move" });
-  setText(r.asked, [
-    pausing && `You asked to ${pausing.kind} this agent.`,
-    moving && (moving.topic ? `You moved it to “${topicTitle(moving.topic)}”.` : "You gave it a topic of its own."),
-  ].filter(Boolean).join(" ") + (pausing || moving ? " The integrator is on it." : ""));
-  const kind = group === "working" ? "pause" : a.status === "interrupted" ? "resume" : "";
-  r.pause.hidden = !canAct() || !own || !kind || pausing?.kind === kind;
-  r.pause.value = kind;
-  if (kind) r.pause.textContent = kind === "pause" ? "Pause" : "Resume";
-
-  const topics = snapshot.plan.topics;
-  const current = moving ? moving.topic || "" : topics.find((t) => t.members.includes(a.id))?.id;
-  r.moveLabel.hidden = !canAct() || !own || topics.length === 0;
-  const key = JSON.stringify([current, topics.map((t) => [t.id, t.title])]);
-  if (r.moveKey === key || document.activeElement === r.move && r.moveKey) return;
-  r.moveKey = key;
-  const options = [...topics.filter((t) => runOf(t.id).state !== "merged" || t.id === current).map((t) => new Option(t.title, t.id)), new Option("A topic of its own", "")];
-  if (current === undefined) options.unshift(Object.assign(new Option("Not planned yet", "-"), { disabled: true }));
-  r.move.replaceChildren(...options);
-  r.move.value = current ?? "-";
-}
-
-const topicTitle = (id) => snapshot.plan.topics.find((t) => t.id === id)?.title || id;
-
 // Once both sides are merged in one integration branch, their conflict is behind us.
 function handled(o) {
   const ids = [o.a, o.b].map((path) => snapshot.agents.find((x) => x.worktree?.path === path && !x.sharedCheckout)?.id);
   return snapshot.plan.topics.some((t) => ids.every((id) => linkOf(t.id).merged.includes(id)));
 }
 
-const conflictsOf = (path) => snapshot.overlaps.filter((o) => o.conflict && !handled(o) && (o.a === path || o.b === path)).map((o) => (o.a === path ? o.b : o.a));
+const overlapsOf = (a, conflict) => (a.sharedCheckout || !a.worktree ? [] : snapshot.overlaps.filter((o) => o.conflict === conflict && !(conflict && handled(o)) && (o.a === a.worktree.path || o.b === a.worktree.path)));
+const otherSide = (o, a) => (o.a === a.worktree.path ? o.b : o.a);
+const agentAt = (path) => snapshot.agents.find((x) => x.worktree?.path === path && !x.sharedCheckout);
 
 function nameOfTree(path) {
   if (path === snapshot.root) return "the main checkout";
-  const a = snapshot.agents.find((x) => x.worktree?.path === path && !x.sharedCheckout);
+  const a = agentAt(path);
   return a ? titleOf(a) : path.split("/").pop();
 }
 
-// Opens an agent's row wherever it is on the page.
-function reveal(id) {
-  const r = rows.get(id);
-  if (!r) return;
-  if ($("finished").contains(r.li)) $("finished").open = true;
-  r.details.open = true;
-  r.li.scrollIntoView({ block: "center" });
-  r.summary.focus({ preventScroll: true });
+// A mark left behind by a killed run must not count forever.
+const testing = (run) => (run.testing && run.state !== "merged" && Date.now() - msOf(run.testing) < 3 * HOUR ? run.testing : null);
+function testShare(run) {
+  const usual = run.test?.seconds || Math.max(0, ...Object.values(snapshot.runs).map((r) => r.test?.seconds || 0));
+  return [usual, usual ? Math.min(0.94, Math.max(0, Date.now() - msOf(run.testing)) / 1000 / usual) : 0.5];
 }
 
-function agentButton(a) {
-  const b = el("button", "agent");
-  b.append(el("span", "name", titleOf(a)));
-  b.type = "button";
-  b.dataset.agent = a.id;
-  b.dataset.focus = `agent ${a.id}`;
-  return b;
-}
-
-// Rebuilds a part only when its content changed, so focus and open folds survive.
-function rebuild(node, content, build) {
-  const key = JSON.stringify(content);
-  if (node.dataset.key === key) return;
-  node.dataset.key = key;
-  const focus = node.contains(document.activeElement) && document.activeElement.dataset.focus;
-  node.replaceChildren(...build());
-  if (focus) node.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus();
-}
-
-function renderConflicts() {
-  const trees = new Set(snapshot.agents.filter((a) => a.worktree && !a.settled && a.worktree.files.length).map((a) => a.worktree.path));
-  const box = $("conflicts");
-  // One worktree cannot conflict with anything.
-  box.hidden = trees.size < 2 && !snapshot.predictError;
-  const show = (list, overlaps) => {
-    const items = overlaps.map((o) => ({ ...o, names: [nameOfTree(o.a), nameOfTree(o.b)] }));
-    rebuild(list, items, () => items.map((o) => {
-      const li = el("li");
-      const text = el("div");
-      const title = el("div", "title", `${o.names[0]} and ${o.names[1]}`);
-      const names = o.files.slice(0, 5).join(", ");
-      text.append(title, el("div", "paths", o.files.length > 5 ? `${names} and ${o.files.length - 5} more` : names));
-      const svg = icon();
-      svg.firstChild.setAttribute("d", ICON.clash);
-      li.append(svg, text);
-      return li;
-    }));
-    list.hidden = items.length === 0;
-  };
-  const hard = snapshot.overlaps.filter((o) => o.conflict && !handled(o));
-  const soft = snapshot.overlaps.filter((o) => !o.conflict);
-  show(box.querySelector(".pairs"), hard);
-  show($("close").querySelector(".pairs"), soft);
-  $("close").hidden = soft.length === 0;
-  setText($("close").querySelector("span"), `${plural(soft.length, "pair")} ${soft.length === 1 ? "shares" : "share"} files but ${soft.length === 1 ? "merges" : "merge"} cleanly`);
-  setText($("conflicts-title"), hard.length ? `Conflicts ahead (${hard.length})` : "Conflicts ahead");
-  const empty = box.querySelector(".empty");
-  setText(empty, snapshot.predictError ? "Some worktrees could not be compared, so conflicts may be missing." : hard.length ? "" : "No conflicts between the open worktrees.");
-  empty.title = snapshot.predictError;
-}
-
-function renderDecisions() {
-  const list = $("needs").querySelector(".decisions");
-  const view = snapshot.plan.decisions.map((d) => ({ ...d, chosen: asked({ decision: d.id })?.option || "" }));
-  const able = canAct();
-  rebuild(list, [view, able], () => view.map((d) => {
-    const li = el("li", "decision");
-    const options = el("div", "controls");
-    options.append(...d.options.map((o) => {
-      const b = button(o, `decide ${d.id} ${o}`, { kind: "decide", decision: d.id, option: o });
-      b.setAttribute("aria-pressed", String(d.chosen === o));
-      b.disabled = !able;
-      return b;
-    }));
-    li.append(el("h3", "", d.title));
-    if (d.detail) li.append(el("p", "", d.detail));
-    li.append(options);
-    if (d.chosen) li.append(el("p", "asked", `You chose “${d.chosen}”. The integrator is on it.`));
-    return li;
-  }));
-  list.hidden = view.length === 0;
-  return view.filter((d) => !d.chosen).length;
-}
-
-// What stands between a topic and its target, most urgent first.
-function topicState(t, run) {
-  const nodes = [];
-  const say = (kind, text, at) => {
-    const p = el("p", `state ${kind}`, text);
-    if (at) p.append(" ", stamp(at, " ago"));
-    nodes.push(p);
-  };
-  if (snapshot.controls.holds[t.id]) say("wait", "On hold: nothing is merged, tested or landed until you release it.");
-  if (run.state === "merged") { say("good", `Landed on ${t.target}`); return nodes; }
-  if (run.conflict) {
-    const files = run.conflict.files;
-    const other = snapshot.agents.find((a) => a.id === run.conflict.with);
-    say("bad", `Resolving a conflict with ${other ? titleOf(other) : snapshot.plan.topics.some((x) => x.id === run.conflict.with) ? topicTitle(run.conflict.with) : run.conflict.with || "earlier work"} in ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}`);
+const hues = new Map();
+function hueOf(id, live) {
+  if (!hues.has(id)) {
+    const used = new Set(live.map((x) => hues.get(x)));
+    hues.set(id, [1, 2, 3, 4, 5].find((h) => !used.has(h)) || (hues.size % 5) + 1);
   }
-  if (run.test) say(run.test.ok ? "good" : "bad", `Full tests ${run.test.ok ? "passed" : "failed"}`, run.test.at);
-  return nodes;
+  return hues.get(id);
 }
 
-function stamp(at, suffix) {
-  const t = el("time", "");
-  t.dateTime = at;
-  t.title = new Date(at).toLocaleString();
-  t.dataset.suffix = suffix;
-  tickTime(t);
-  return t;
-}
+const eventAt = (match) => snapshot.history.find((e) => match(e))?.at;
 
-function tickTime(t) {
-  const text = ago(t.dateTime);
-  setText(t, text === "just now" ? text : text + (t.dataset.suffix || ""));
-}
-
-function topicControls(t, run) {
-  const box = el("div", "controls");
-  if (run.pr?.startsWith("https://")) {
-    const a = el("a", "open", "View pull request");
-    a.href = run.pr;
-    a.target = "_blank";
-    a.rel = "noreferrer";
-    a.dataset.focus = `pr ${t.id}`;
-    box.append(a);
+function eventsOf(t, members) {
+  const list = [];
+  for (const e of snapshot.history) {
+    if (e.topic !== t.id && !members.some((a) => a.id === e.agentId)) continue;
+    const say = {
+      merged: e.agentId && [e.title, "joined"], merge_conflict: ["Conflict", "being resolved"],
+      testing: ["Tests", "started"], tested: ["Tests", /fail/i.test(e.text) ? "failed" : "passed"],
+      pr: ["Pull request", "opened"], landed: ["Landed", `on ${t.target}`],
+      needs_you: [e.title, e.text.toLowerCase()], status: [e.title, e.text.toLowerCase()],
+    }[e.kind];
+    if (say && !(e.kind === "merged" && list.some((x) => x.joined && x.agent === e.agentId))) list.push({ at: e.at, who: say[0], text: say[1], agent: e.agentId, joined: e.kind === "merged" });
   }
-  if (canAct() && run.state !== "merged") {
-    const held = Boolean(snapshot.controls.holds[t.id]);
-    const b = button(held ? "Release" : "Hold", `hold ${t.id}`, { kind: held ? "release" : "hold", topic: t.id });
-    b.setAttribute("aria-label", `${held ? "Release" : "Hold"} ${t.title}`);
-    const label = el("label", "check");
-    const check = el("input");
-    check.type = "checkbox";
-    check.checked = Boolean(snapshot.controls.approveSplits[t.id]);
-    check.dataset.focus = `splits ${t.id}`;
-    check.addEventListener("change", async () => {
-      if (!await act(check, { kind: "approve_splits", topic: t.id, on: check.checked })) check.checked = !check.checked;
+  for (const a of members) if (a.startedAt) list.push({ at: a.startedAt, who: titleOf(a), text: "started", agent: a.id });
+  return list;
+}
+
+function buildModel() {
+  const byId = new Map(snapshot.agents.map((a) => [a.id, a]));
+  const live = snapshot.plan.topics.map((t) => t.id);
+  const order = { you: 0, work: 1, idle: 2 };
+  const mood = (a) => ({ needs: "you", working: "work" })[groupOf(a)] || "idle";
+  const cardOf = (a) => ({ a, mood: mood(a) });
+  const topics = [];
+  for (const t of snapshot.plan.topics) {
+    const run = runOf(t.id);
+    const members = t.members.map((id) => byId.get(id)).filter((a) => a && !a.settled);
+    if (!members.length) continue;
+    const landed = run.state === "merged";
+    const joined = members.filter((a) => landed || linkOf(t.id).merged.includes(a.id));
+    // An agent that goes on after its work was merged is both: joined, and at work.
+    const cards = members.map(cardOf).filter((c) => c.mood === "you" || c.mood === "work" || !joined.includes(c.a)).sort((x, y) => order[x.mood] - order[y.mood]);
+    const tests = testing(run);
+    const stage = landed ? 4 : run.pr ? 3 : tests ? 1 : run.test?.ok ? 2 : 0;
+    const events = eventsOf(t, members);
+    for (const a of joined) if (!events.some((e) => e.joined && e.agent === a.id)) events.push({ at: landed ? run.landedAt : "", who: titleOf(a), text: "joined", agent: a.id, joined: true });
+    events.sort((x, y) => (y.at || "").localeCompare(x.at || ""));
+    let rest = 9 - joined.length;
+    const { holds } = snapshot.controls;
+    topics.push({
+      ...t, run, members, joined, cards: pairUp(cards), stage, tests, landed, held: Boolean(holds[t.id]) && !landed, hue: hueOf(t.id, live),
+      events: events.filter((e) => e.joined || rest-- > 0), decisions: snapshot.plan.decisions.filter((d) => d.topic === t.id),
+      first: !landed && t.after && runOf(t.after).state !== "merged" ? topicTitle(t.after) : "",
     });
-    label.append(check, "Ask me before splitting it");
-    box.append(b, label);
   }
+  const placed = new Set(topics.flatMap((t) => t.members.map((a) => a.id)));
+  const rest = snapshot.agents.filter((a) => !placed.has(a.id) && (!a.integrator || a.needsYou));
+  // Busy agents refresh constantly; ordering them by age would make cards jump.
+  const loose = rest.filter((a) => groupOf(a) !== "finished").sort((x, y) => titleOf(x).localeCompare(titleOf(y))).map(cardOf).sort((x, y) => order[x.mood] - order[y.mood]);
+  const columns = [...topics];
+  if (loose.length) {
+    const planner = snapshot.agents.some((a) => a.integrator && !a.settled);
+    columns.push({
+      id: LOOSE, loose: true, hue: 0, title: topics.length ? "No topic yet" : "Agents", target: "", members: loose.map((c) => c.a), joined: [], cards: pairUp(loose), events: [], decisions: [], run: {}, stage: 0,
+      why: planner ? "The integrator gives them a topic once it knows what they change." : "No integrator is planning topics for this repo.",
+    });
+  }
+  const shown = new Set(topics.map((t) => t.id));
+  return {
+    columns, topics, loose,
+    finished: rest.filter((a) => groupOf(a) === "finished" && !a.integrator).sort((x, y) => (y.updatedAt || "").localeCompare(x.updatedAt || "")),
+    choices: snapshot.plan.decisions.filter((d) => !shown.has(d.topic)),
+  };
+}
+
+// Puts agents that collide next to each other, so one mark between them says it all.
+function pairUp(cards) {
+  const out = [];
+  const left = [...cards];
+  while (left.length) {
+    const c = left.shift();
+    out.push(c);
+    for (const o of overlapsOf(c.a, true)) {
+      const i = left.findIndex((x) => !x.a.sharedCheckout && x.a.worktree?.path === otherSide(o, c.a));
+      if (i >= 0) { left.unshift(...left.splice(i, 1)); break; }
+    }
+  }
+  return out;
+}
+
+function current() {
+  const { columns } = model;
+  const has = (test) => columns.find(test)?.id;
+  if (columns.some((t) => t.id === picked)) return picked;
+  return has((t) => t.cards.some((c) => c.mood === "you") || t.decisions.length) ?? has((t) => t.cards.some((c) => overlapsOf(c.a, true).length)) ?? has((t) => t.cards.some((c) => c.mood === "work")) ?? columns[0]?.id;
+}
+
+const chosenOf = (t) => t.members.find((a) => a.id === open) || t.cards[0]?.a || t.members[0];
+
+// ---- pieces
+
+const stateOf = (a) => (a.threadId ? STATUS[a.status] || a.status || "Unknown" : "No thread found");
+
+function doing(a) {
+  const who = providerOf(a);
+  if (a.needsYou) return [who, (REASON[a.needsReason] || "Needs you").replace(/\. Open.*/, "")];
+  if (a.status === "running" && a.activity) return [who, a.activity];
+  const facts = !BUSY.has(a.status) && a.worktree && !a.sharedCheckout && (a.worktree.error ? "could not read its worktree" : a.worktree.files.length ? `${plural(a.worktree.files.length, "file")} changed` : "");
+  return [who, stateOf(a).toLowerCase(), facts];
+}
+
+const waitingSince = (a) => eventAt((e) => e.kind === "needs_you" && e.agentId === a.id) || a.updatedAt;
+const t3Link = (a) => a.link.startsWith("https://") && a.link;
+
+function answer(a) {
+  if (!t3Link(a)) return null;
+  const go = link(a.needsReason === "failed" ? "Open in T3" : "Answer in T3", a.link, `answer ${a.id}`);
+  go.classList.add("main");
+  go.setAttribute("aria-label", `${go.textContent}: ${titleOf(a)}`);
+  return go;
+}
+
+function card(c, t, mode) {
+  const { a, mood } = c;
+  const beside = mode === "wide" && !narrow(); // details have their own place
+  const shown = beside ? chosenOf(t)?.id === a.id : open === a.id && mode !== "slim";
+  const li = el("li", `strand ${mood}`);
+  li.dataset.agent = a.id;
+  li.dataset.flip = `agent ${a.id}`;
+  li.classList.toggle("sel", beside && shown);
+  const head = button("", `agent ${a.id}`, () => {
+    if (mode === "slim") { choose(t.id, a.id); return; }
+    open = open === a.id && !beside ? null : a.id;
+    render();
+  }, el("b", "", titleOf(a)), el("span", "", doing(a).filter(Boolean).join(", ")), stamp(mood === "you" ? waitingSince(a) : a.updatedAt, "ago"));
+  head.setAttribute("aria-expanded", String(shown));
+  li.append(head);
+  if (shown && !beside) li.append(about(a));
+  else if (mood === "you" && !shown && mode !== "slim") { const go = answer(a); if (go) li.append(go); }
+  return li;
+}
+
+const base = (path) => path.split("/").pop();
+const fileList = (files) => (files.length > 5 ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more` : files.join(", "));
+
+function clash(o, a, next) {
+  const id = [o.a, o.b].join(" ");
+  const li = el("li", next ? "clash" : "clash end");
+  li.dataset.flip = `clash ${id}`;
+  const b = button("", `clash ${id} ${a.id}`, (e) => { e.stopPropagation(); tie = tie === id ? null : id; render(); }, base(o.files[0]) + (o.files.length > 1 ? ` +${o.files.length - 1}` : ""));
+  b.setAttribute("aria-expanded", String(tie === id));
+  const other = nameOfTree(otherSide(o, a));
+  b.setAttribute("aria-label", `Conflict in ${plural(o.files.length, "file")}: ${titleOf(a)} and ${other}`);
+  li.append(b, el("span", "", next ? "Both change it" : `with ${other}`));
+  if (tie === id) li.append(el("div", "tie", el("b", "", "The same lines change in both"), `${fileList(o.files)}. Git cannot merge ${titleOf(a)} and ${other} by itself.`));
+  return li;
+}
+
+// Cards with the collisions between them. One pair of neighbours gets one mark.
+function strands(t, mode, list) {
+  const out = [];
+  const told = new Set();
+  list.forEach((c, i) => {
+    out.push(card(c, t, mode));
+    for (const o of overlapsOf(c.a, true)) {
+      const id = `${o.a} ${o.b}`;
+      if (told.has(id)) continue;
+      const next = list[i + 1] && otherSide(o, c.a) === list[i + 1].a.worktree?.path && !list[i + 1].a.sharedCheckout;
+      if (!next && list.slice(i + 1).some((x) => x.a.worktree?.path === otherSide(o, c.a) && !x.a.sharedCheckout)) continue; // told there
+      told.add(id);
+      out.push(clash(o, c.a, next));
+    }
+  });
+  return out;
+}
+
+function choice(d) {
+  const chosen = asked({ decision: d.id })?.option || "";
+  const box = el("li", "choice", el("div", "", el("b", "", d.title), d.detail, chosen && el("div", "", `You chose “${chosen}”. The integrator is on it.`)));
+  box.dataset.flip = `choice ${d.id}`;
+  box.append(el("div", "acts", ...d.options.map((o, i) => {
+    const b = send(o, `decide ${d.id} ${o}`, { kind: "decide", decision: d.id, option: o });
+    if (i === 0 && !chosen) b.classList.add("main");
+    b.setAttribute("aria-pressed", String(chosen === o));
+    b.disabled = !canAct();
+    return b;
+  })));
   return box;
 }
 
-function renderRoutes() {
-  const byId = new Map(snapshot.agents.map((a) => [a.id, a]));
-  const topics = snapshot.plan.topics
-    .map((t) => ({ ...t, people: t.members.map((id) => byId.get(id)).filter((a) => a && !a.settled) }))
-    .filter((t) => t.people.length > 0);
-  const planned = new Set(topics.flatMap((t) => t.members));
-  const missing = snapshot.agents.filter((a) => a.worktree && !a.sharedCheckout && !a.integrator && !planned.has(a.id) && groupOf(a) !== "finished");
-  const planner = snapshot.agents.some((a) => a.integrator);
-  $("routes").hidden = topics.length === 0 && !(planner && missing.length);
-  setText($("unplanned"), missing.length ? `Not planned yet: ${missing.map(titleOf).join(", ")}` : "");
-  $("routes").querySelector(".empty").hidden = topics.length === 0;
-  const view = topics.map((t) => [t.id, t.title, t.branch, t.target, t.after, t.why, t.people.map((a) => [a.id, titleOf(a)]),
-    snapshot.runs[t.id], snapshot.links[t.id], snapshot.controls.holds[t.id], snapshot.controls.approveSplits[t.id], canAct()]);
-  rebuild($("routes").querySelector(".topics"), view, () => topics.map((t) => {
-    const box = el("article", "topic");
-    const head = el("h3", "", t.title);
-    const route = el("div", "route");
-    const run = runOf(t.id);
-    const landed = run.state === "merged";
-    const { merged, synced } = linkOf(t.id);
-    const branch = run.branch || t.branch;
-    const from = el(branch && t.people.length > 1 ? "ol" : "ul", "from");
-    from.setAttribute("aria-label", branch ? "Merged in this order" : "Work");
-    from.append(...t.people.map((a) => {
-      const li = el("li");
-      const done = landed || merged.includes(a.id);
-      li.toggleAttribute("data-done", done);
-      const b = agentButton(a);
-      if (done) b.append(el("span", "tag", landed ? "landed" : synced.includes(a.id) ? "merged, up to date" : "merged"));
-      li.append(b);
-      return li;
-    }));
-    route.append(from);
-    if (branch) {
-      const stop = el("div", "stop", branch);
-      stop.toggleAttribute("data-done", landed || merged.length > 0);
-      route.append(stop);
+const agentView = (a) => [a.id, a.title, a.status, a.needsYou, a.needsReason, a.activity, a.lastMessage, a.updatedAt, a.link, a.provider, a.model, a.settled, a.sharedCheckout, a.worktree && [a.worktree.path, a.worktree.branch, a.worktree.detached, a.worktree.ahead, a.worktree.behind, a.worktree.error, a.worktree.files], overlapsOf(a, true), overlapsOf(a, false)];
+const aboutView = (a) => [agentView(a), snapshot.plan.summaries[a.id], snapshot.plan.subagents.filter((s) => s.parentId === a.id), snapshot.plan.topics.map((t) => [t.id, t.title, t.members.includes(a.id), runOf(t.id).state]), snapshot.controls.requests.filter((r) => r.agent === a.id), canAct()];
+
+function about(a) {
+  const box = el("div", "about");
+  fillAbout(box, a, true);
+  return box;
+}
+
+function fillAbout(box, a, inline) {
+  const w = a.sharedCheckout ? null : a.worktree;
+  const add = (...nodes) => box.append(...nodes.filter(Boolean));
+  const hot = new Set(overlapsOf(a, true).flatMap((o) => o.files));
+  if (!inline) {
+    add(el("h3", "", titleOf(a)), a.needsYou ? el("p", "dim", providerOf(a), stamp(waitingSince(a), "waited")) : el("p", "dim", [providerOf(a), stateOf(a).toLowerCase()].filter(Boolean).join(", ")));
+  }
+  if (a.needsYou) add(inline ? answer(a) : el("div", "answer", el("b", "", REASON[a.needsReason] || "Needs you"), answer(a)));
+  const summary = snapshot.plan.summaries[a.id];
+  if (summary) {
+    // A summary is written now and then; say so when it is old.
+    const p = el("p", "", summary.text);
+    if (Date.now() - msOf(summary.at) > 30 * MIN) p.append(el("span", "dim", " (", stamp(summary.at, "ago"), " ago)"));
+    add(p);
+  }
+  if (a.lastMessage) {
+    const p = el("p", "message", a.lastMessage);
+    p.dataset.scroll = `message ${a.id}`;
+    p.tabIndex = 0; // it scrolls, so the keyboard must reach it
+    p.setAttribute("aria-label", "Last message");
+    p.setAttribute("role", "group");
+    add(p);
+  }
+  for (const o of overlapsOf(a, true)) add(el("div", "bump", el("b", "", `Conflict with ${nameOfTree(otherSide(o, a))}`), `The same lines change in ${fileList(o.files)}.`));
+  for (const o of overlapsOf(a, false)) add(el("p", "dim", `Also changes ${fileList(o.files)}, like ${nameOfTree(otherSide(o, a))}. That merges cleanly.`));
+  const helpers = snapshot.plan.subagents.filter((s) => s.parentId === a.id);
+  if (helpers.length) add(el("div", "", el("h4", "", "Subagents"), el("ul", "", ...helpers.map((s) => el("li", "", s.title + (s.status ? `, ${(STATUS[s.status] || s.status).toLowerCase()}` : ""))))));
+  if (w?.files.length) {
+    const list = el("ul", "files", ...w.files.map((f) => el("li", "", el("div", hot.has(f.path) ? "hot" : "", f.path), el("span", "", (FILE[f.status] || f.status) + (f.uncommitted ? ", not committed" : "")))));
+    list.dataset.scroll = `files ${a.id}`;
+    list.tabIndex = 0;
+    list.setAttribute("aria-label", "Changed files");
+    add(el("div", "", el("h4", "", plural(w.files.length, "file")), list));
+  }
+  if (a.worktree) {
+    const facts = [a.sharedCheckout ? "Main checkout, shared" : w.detached ? "No branch" : w.branch, w?.ahead && `${w.ahead} ahead`, w?.behind && `${w.behind} behind`].filter(Boolean).join(", ");
+    add(el("div", "dim", facts, el("div", "path", a.worktree.path), a.worktree.error && `Git said: ${a.worktree.error}`));
+  }
+  if (a.model) add(el("p", "dim", a.model));
+
+  const pausing = asked({ agent: a.id, kind: ["pause", "resume"] });
+  const moving = asked({ agent: a.id, kind: "move" });
+  if (pausing || moving) {
+    add(el("p", "", [pausing && `You asked to ${pausing.kind} this agent.`, moving && (moving.topic ? `You moved it to “${topicTitle(moving.topic)}”.` : "You gave it a topic of its own."), "The integrator is on it."].filter(Boolean).join(" ")));
+  }
+  const acts = el("div", "acts");
+  if (t3Link(a) && !a.needsYou) acts.append(link("Open in T3", a.link, `open ${a.id}`));
+  if (canAct() && w && !a.integrator) {
+    const kind = groupOf(a) === "working" ? "pause" : a.status === "interrupted" ? "resume" : "";
+    if (kind && pausing?.kind !== kind) acts.append(send(kind === "pause" ? "Pause" : "Resume", `pause ${a.id}`, { kind, agent: a.id }));
+    if (snapshot.plan.topics.length) acts.append(moveList(a, moving));
+  }
+  if (acts.childElementCount) add(acts);
+}
+
+function moveList(a, moving) {
+  const { topics } = snapshot.plan;
+  const now = moving ? moving.topic || "" : topics.find((t) => t.members.includes(a.id))?.id;
+  const options = [...topics.filter((t) => runOf(t.id).state !== "merged" || t.id === now).map((t) => new Option(t.title, t.id)), new Option("A topic of its own", "")];
+  if (now === undefined) options.unshift(Object.assign(new Option("Not planned yet", "-"), { disabled: true }));
+  const select = el("select", "", ...options);
+  select.value = now ?? "-";
+  select.dataset.focus = `move ${a.id}`;
+  select.addEventListener("change", async () => {
+    if (!await act(select, { kind: "move", agent: a.id, topic: select.value })) select.value = now ?? "-";
+  });
+  select.addEventListener("blur", () => render());
+  return el("label", "", "Topic", select);
+}
+
+// ---- columns
+
+const cols = new Map(); // topic id -> its column, kept so that focus and motion survive updates
+
+function createColumn(id) {
+  const c = { node: el("section", "col"), svg: null, rows: {} };
+  c.svg = svg("svg", { "aria-hidden": "true" }, c.node);
+  for (const [name, tag, cls] of [["head", "header", "head"], ["target", "div", "step target"], ["pr", "div", "step"], ["tests", "div", "step"], ["now", "div", "nowrow"], ["body", "ol", "body"], ["about", "aside", "about"]]) {
+    c.rows[name] = el(tag, cls);
+    c.node.append(c.rows[name]);
+  }
+  c.node.dataset.flip = `col ${id}`;
+  // The whole narrow column is a target; its title is the real button.
+  c.node.addEventListener("click", (e) => { if (c.mode === "slim" && !e.target.closest("button, a")) choose(id); });
+  return c;
+}
+
+function updateColumn(c, t, mode) {
+  const slim = mode === "slim", rail = mode === "rail", { rows } = c;
+  c.mode = mode;
+  c.topic = t;
+  c.node.className = `col ${mode}${t.loose ? " lo" : ""}`;
+  c.node.style.setProperty("--hue", `var(--h${t.hue})`);
+  c.node.setAttribute("aria-label", t.title);
+
+  const able = canAct();
+  rebuild(rows.head, [mode, t.title, t.why, t.first, t.held, able, snapshot.controls.approveSplits[t.id], t.landed, t.run.pr], () => {
+    if (rail) return [];
+    if (slim) return [el("h2", "", button("", `topic ${t.id}`, () => choose(t.id), t.title))];
+    return [el("h2", "", t.title), el("p", "", [t.first && `Waits for “${t.first}” to land.`, t.why].filter(Boolean).join(" ")), topicControls(t, able)];
+  });
+
+  const step = (node, name, text, on, bad) => {
+    node.classList.toggle("on", Boolean(on));
+    node.classList.toggle("bad", Boolean(bad));
+    rebuild(node, [mode, name, text.map((x) => (x instanceof Node ? x.dataset.kind + x.dateTime + x.href : x))], () => (rail || !name ? [] : [el("b", "", name), el("span", "", ...text)]));
+  };
+  const { run } = t, all = t.members.length;
+  if (t.loose) {
+    for (const n of [rows.target, rows.pr]) step(n, "", []);
+    step(rows.tests, slim || rail ? "" : "Nothing to land yet", []);
+  } else {
+    step(rows.target, t.target, t.landed ? ["landed ", run.landedAt && stamp(run.landedAt, "clock")] : t.held ? [slim ? "held" : "you hold it"] : [slim ? "" : t.first ? "after the other topic" : "when the PR is merged"], t.landed || t.held);
+    const number = /\/pull\/(\d+)/.exec(run.pr || "")?.[1];
+    const pr = run.pr?.startsWith("https://") && Object.assign(el("a", "", number ? `#${number}` : "open"), { href: run.pr, target: "_blank", rel: "noreferrer" });
+    if (pr) pr.dataset.focus = `pr ${t.id}`;
+    step(rows.pr, slim ? "PR" : "Pull request", pr ? [pr, t.landed ? ", merged" : slim ? "" : ", open"] : [slim ? "" : "not open yet"], pr);
+    const usual = t.tests && testShare(run)[0];
+    const waits = t.joined.length < all ? (slim ? "" : all === 1 ? "when it is in" : `when all ${all} are in`) : slim ? "" : "next";
+    step(rows.tests, "Tests", t.tests ? [stamp(t.tests, "ran"), usual && !slim ? ` of about ${usual} s` : ""] : run.test ? [run.test.ok ? "passed " : "failed ", ...(slim ? [] : [stamp(run.test.at, "clock")])] : [waits], t.stage > 0 || run.test, run.test && !run.test.ok && !t.tests);
+  }
+  rebuild(rows.now, [mode, hhmm(Date.now())], () => el("span", "", `Now, ${hhmm(Date.now())}`));
+
+  const inline = !rail && !slim && narrow() && t.members.find((a) => a.id === open);
+  rebuild(rows.body, [mode, narrow(), t.cards.map((x) => agentView(x.a)), t.decisions, t.decisions.map((d) => asked({ decision: d.id })?.option), able, t.events, t.tests, run.conflict, tie, mode === "wide" && !narrow() ? chosenOf(t)?.id : open, inline && aboutView(inline)], () => {
+    if (rail) {
+      const b = button("", `topic ${t.id}`, () => choose(t.id), el("b", "", t.title));
+      const calls = t.cards.filter((x) => x.mood === "you").length;
+      b.setAttribute("aria-label", `${t.title}, ${plural(t.cards.length, "agent")}${calls ? `, ${calls} waiting for you` : ""}`);
+      b.style.paddingTop = `${(t.loose ? 22 : 46) + Math.min(6, t.cards.length) * 15}px`;
+      return [el("li", "", b)];
     }
-    const target = el("div", "stop target", t.target);
-    target.toggleAttribute("data-done", landed);
-    route.append(target);
-    box.append(head, route, ...topicState(t, run));
-    const first = !landed && t.after && runOf(t.after).state !== "merged" && topics.find((x) => x.id === t.after);
-    const why = [first ? `Waits for “${first.title}” to land.` : "", t.why].filter(Boolean).join(" ");
-    if (why) box.append(el("p", "note", why));
-    const controls = topicControls(t, run);
-    if (controls.childElementCount) box.append(controls);
-    return box;
-  }));
+    return bodyOf(t, mode);
+  });
+  const beside = mode === "wide" && !narrow() && chosenOf(t);
+  rows.about.hidden = !beside;
+  if (beside) rebuild(rows.about, aboutView(beside), () => { const box = el("div"); fillAbout(box, beside, false); return [...box.childNodes]; });
 }
 
-// Puts nodes in order, moving only those out of place: moving a node drops its focus.
-function arrange(list, nodes) {
-  const keep = new Set(nodes);
-  for (const child of [...list.children]) if (!keep.has(child)) child.remove();
-  nodes.forEach((node, i) => { if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null); });
+function bodyOf(t, mode) {
+  const slim = mode === "slim", out = [];
+  if (t.run.conflict) {
+    const { files, with: w } = t.run.conflict;
+    const other = snapshot.agents.find((a) => a.id === w);
+    out.push(el("li", "bump", el("b", "", "Resolving a conflict"), slim ? "" : `With ${other ? titleOf(other) : topicTitle(w) || "earlier work"}, in ${fileList(files)}`));
+  }
+  if (!slim) out.push(...t.decisions.map(choice));
+  else if (t.decisions.length) out.push(el("li", "choice", el("div", "", el("b", "", plural(t.decisions.length, "choice")))));
+  const cards = slim ? t.cards.slice(0, 4) : t.cards;
+  out.push(...strands(t, mode, cards));
+  if (cards.length < t.cards.length) out.push(el("li", "quiet", `and ${t.cards.length - cards.length} more`));
+  if (!t.cards.length) out.push(el("li", "quiet", t.landed ? "Everything has landed." : t.tests ? "No agent is working. Tests are running." : "No agent is working on this."));
+  for (const e of t.events) {
+    if (slim && !e.joined) continue;
+    const agent = t.members.find((a) => a.id === e.agent);
+    const name = agent && !slim ? button("", `past ${e.at} ${e.agent} ${e.text}`, () => { open = narrow() && open === agent.id ? null : agent.id; render(); }, e.who) : el("b", "", e.who);
+    const li = el("li", e.joined ? "past joined" : "past", el("div", "", name, ` ${e.text}`), stamp(e.at, "clock"));
+    li.dataset.flip = `past ${t.id} ${e.at} ${e.agent} ${e.text}`;
+    out.push(li);
+    // A joined agent has no card, so on a small screen its details open here.
+    if (agent && e.joined && narrow() && !slim && open === agent.id && !t.cards.some((c) => c.a.id === open)) out.push(el("li", "strand idle", about(agent)));
+  }
+  return out;
 }
 
-function renderAgents(agents) {
-  const groups = { needs: [], working: [], paused: [], finished: [] };
-  const seen = new Set();
-  const newest = [...agents].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
-  // Busy agents refresh constantly; ordering them by age would make rows jump.
-  const steady = [...agents].sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
-  for (const [list, wanted] of [[steady, ["needs", "working"]], [newest, ["paused", "finished"]]]) {
-    for (const a of list) {
-      if (a.integrator && !a.needsYou) continue; // shown in the header
-      const group = groupOf(a);
-      if (!wanted.includes(group)) continue;
-      seen.add(a.id);
-      if (!rows.has(a.id)) rows.set(a.id, createRow());
-      const r = rows.get(a.id);
-      updateRow(r, a, group);
-      groups[group].push(r.li);
+function topicControls(t, able) {
+  if (t.loose || t.landed || !able) return null;
+  const hold = send(t.held ? "Release" : "Hold", `hold ${t.id}`, { kind: t.held ? "release" : "hold", topic: t.id });
+  hold.title = t.held ? "" : "Nothing is merged, tested or landed until you release it";
+  hold.setAttribute("aria-label", `${t.held ? "Release" : "Hold"} ${t.title}`);
+  const check = el("input");
+  check.type = "checkbox";
+  check.checked = Boolean(snapshot.controls.approveSplits[t.id]);
+  check.dataset.focus = `splits ${t.id}`;
+  check.addEventListener("change", async () => {
+    if (!await act(check, { kind: "approve_splits", topic: t.id, on: check.checked })) check.checked = !check.checked;
+  });
+  return el("div", "acts", hold, el("label", "", check, "Ask me before splitting it"));
+}
+
+function renderColumns() {
+  const box = $("cols"), sel = current(), { columns } = model;
+  // Narrow columns keep their text only while all of them fit.
+  const tight = narrow() || 500 + 182 * (columns.length - 1) > width() - 48;
+  box.hidden = columns.length === 0;
+  const seen = new Set(columns.map((t) => t.id));
+  for (const [id, c] of cols) if (!seen.has(id)) { c.node.remove(); cols.delete(id); }
+  columns.forEach((t, i) => {
+    if (!cols.has(t.id)) cols.set(t.id, createColumn(t.id));
+    const c = cols.get(t.id);
+    // Moving a node drops its focus, so only what is out of place moves.
+    if (box.children[i] !== c.node) box.insertBefore(c.node, box.children[i] || null);
+    updateColumn(c, t, t.id === sel ? "wide" : tight ? "rail" : "slim");
+  });
+  box.style.gridTemplateColumns = columns.map((t) => (t.id === sel ? `minmax(${narrow() ? phone() ? Math.max(224, Math.min(270, width() - 16 - 37 * (columns.length - 1))) : 270 : 500}px, 1fr)` : phone() ? "32px" : tight ? "44px" : "172px")).join(" ");
+}
+
+// ---- drawing: every line is work on its way to main
+
+const mix = (a, share, b) => `color-mix(in oklab, ${a} ${share}%, ${b})`;
+const thick = (n, k) => Math.min(22, Math.max(5, 3 + n * 2.1)) * k;
+const size = (a) => a.worktree?.files.length || 1;
+// An outline is a line in the topic's colour with the background drawn inside it.
+function outline(g, d, w, hue, bg) {
+  svg("path", { d, fill: "none", stroke: mix(hue, 62, bg), "stroke-width": w }, g);
+  svg("path", { d, fill: "none", stroke: bg, "stroke-width": Math.max(1.5, w - 2.6) }, g);
+}
+const solid = (g, d, w, color) => svg("path", { d, fill: "none", stroke: color, "stroke-width": w }, g);
+const PERIOD = 1600;
+function moving(g, d, w, color) {
+  const p = svg("path", { d, fill: "none", stroke: color, "stroke-width": w, "stroke-dasharray": "5 19", "stroke-linecap": "round", class: "moving" }, g);
+  p.style.animationDelay = `${-(performance.now() % PERIOD)}ms`; // a redraw does not restart it
+}
+
+function drawColumn(c) {
+  const { node, topic: t, mode, rows } = c, rail = mode === "rail", out = c.svg;
+  out.replaceChildren();
+  const o = node.getBoundingClientRect(), W = o.width;
+  const at = (n) => { const r = n.getBoundingClientRect(); return { x: r.left - o.left, y: r.top - o.top, h: r.height, mid: (r.top + r.bottom) / 2 - o.top }; };
+  const hue = `var(--h${t.hue})`, bg = "var(--bg)", w = 11, x0 = rail ? W / 2 : 15;
+  const yMain = at(rows.target).y + 7, yPr = at(rows.pr).y + 23, yTests = at(rows.tests).y + 23, yNow = at(rows.now).mid;
+  const ahead = mode === "wide" && !narrow() ? at(rows.about).x : W;
+  svg("rect", { x: 0, y: yMain, width: ahead, height: yNow - yMain, fill: mix("var(--ink)", 5, bg) }, out);
+  const cards = rail ? t.cards.slice(0, 6) : [...rows.body.querySelectorAll(":scope > .strand[data-agent]")].map((n) => ({ ...t.cards.find((x) => x.a.id === n.dataset.agent), n }));
+
+  if (!t.loose) {
+    const pasts = rail ? [] : [...rows.body.querySelectorAll(":scope > .past")].map((n) => ({ y: at(n).y + 15, joined: n.classList.contains("joined") }));
+    const lastJoined = pasts.filter((p) => p.joined).at(-1);
+    const from = rail ? yNow + 26 : lastJoined?.y ?? yNow; // where work entered the branch
+    const solidFrom = t.joined.length > 0;
+    const [, share] = t.tests ? testShare(t.run) : [];
+    const top = t.stage === 4 ? yMain : t.stage === 3 ? yPr - (t.held ? 21 : 12) : t.stage === 2 ? yTests : t.stage === 1 ? yNow - (yNow - yTests) * share : yNow;
+    const step = Math.min(12, 30 / cards.length);
+    if (!rail) cards.forEach((card, i) => {
+      const r = at(card.n.firstElementChild), y = r.y + Math.min(25, r.h / 2), x = x0 + (cards.length - i) * step, ww = Math.min(7, thick(size(card.a), 0.6)), turn = Math.max(0, Math.min(10, r.x - x));
+      const d = `M${r.x + 3} ${y}H${x + turn}Q${x} ${y} ${x} ${y - turn}V${yNow - 6}C${x} ${yNow - 26} ${x0} ${yNow - 10} ${x0} ${yNow - 34}`;
+      const g = svg("g", { "data-line": card.a.id }, out);
+      outline(g, d, ww, card.mood === "you" ? "var(--you)" : hue, bg);
+      if (card.mood === "work" && card.a.status !== "waiting" && card.a.status !== "queued") moving(g, d, 2.5, hue);
+    });
+    if (pasts.length) solid(out, `M${x0} ${pasts.at(-1).y}V${Math.min(from, pasts[0].y)}`, 2.5, mix(hue, 45, bg));
+    outline(out, `M${x0} ${from}V${yMain}`, w, hue, bg);
+    c.fill = null;
+    if (solidFrom) {
+      c.fill = svg("rect", { x: x0 - w / 2, y: top, width: w, height: Math.max(0, from - top), fill: hue, class: "fill" }, out);
+      if (t.tests) moving(out, `M${x0} ${from}V${top + 4}`, 3, mix("var(--on-hue)", 45, hue));
+    }
+    c.risen = { above: yNow - top, below: from - yNow, stage: t.stage };
+    const failed = t.run.test && !t.run.test.ok && !t.tests;
+    c.dots = [[yPr, t.stage >= 3], [yTests, t.stage >= 2, failed]].map(([y, on, bad]) => svg("circle", { cx: x0, cy: y, r: w / 2 + 3, fill: bad ? "var(--clash)" : on ? hue : bg, stroke: on || bad ? bg : hue, "stroke-width": 3 }, out));
+    if (t.held) solid(out, `M${x0 - w / 2 - 5} ${yPr - 22}H${x0 + w / 2 + 5}`, 6, "var(--you)");
+    pasts.forEach((p) => svg("circle", { cx: x0, cy: p.y, r: p.joined ? w / 2 + 3.5 : w / 2, fill: p.joined ? hue : bg, stroke: p.joined ? bg : mix(hue, 60, bg), "stroke-width": p.joined ? 3 : 2.5 }, out));
+  }
+  if (rail) cards.forEach((x, i) => svg("circle", { cx: W / 2, cy: yNow + (t.loose ? 22 : 46) + i * 15, r: 5.5, fill: x.mood === "you" ? "var(--you)" : x.mood === "work" ? mix(hue, 40, bg) : bg, stroke: x.mood === "you" ? "var(--you)" : hue, "stroke-width": 2.5 }, out));
+  // Main and now run on over the gaps between the columns.
+  const gap = phone() ? 3.5 : 6;
+  solid(out, `M${-gap} ${yMain}H${W + gap}`, 10, "var(--ink)");
+  solid(out, `M${-gap} ${yNow}H${W + gap}`, 2, "var(--ink)");
+  c.mainAt = yMain;
+}
+
+const STEPS = [10, 15, 30, 60, 120, 180, 240, 360].map((m) => m * MIN);
+
+function drawMap() {
+  const nav = $("map"), art = nav.querySelector("svg"), box = nav.querySelector("div"), now = Date.now();
+  const { topics, loose } = model;
+  nav.hidden = topics.length === 0;
+  if (nav.hidden) return;
+  const W = width(), p = phone(), n = narrow(), sel = current();
+  const landed = Object.values(snapshot.runs).filter((r) => r.landedAt && now - msOf(r.landedAt) < 14 * HOUR).sort((a, b) => a.landedAt.localeCompare(b.landedAt));
+  const extra = loose.filter((c) => c.mood !== "idle").slice(0, 3);
+  const starts = [...topics.flatMap((t) => t.members), ...extra.map((c) => c.a)].map((a) => msOf(a.startedAt)).concat(landed.map((r) => msOf(r.landedAt))).filter(Number.isFinite);
+  // At most a day: what is older comes in from the left edge.
+  const t0 = Math.max(now - 24 * HOUR, Math.min(now - HOUR, ...starts) - 5 * MIN);
+  const xl = p ? 12 : 28, xr = W - (p ? 8 : 28), xNow = Math.round(xl + (xr - xl) * (p ? 0.42 : 0.6)), row = p ? 38 : 36;
+  const X = (t) => Math.max(-10, xl + ((Math.min(t, now) - t0) / (now - t0)) * (xNow - xl));
+  const yMain = landed.length ? (n ? 62 : 92) : 46, rowY = (i) => yMain + (p ? 36 : 38) + i * row;
+  const height = rowY(topics.length + extra.length - 1) + 26;
+  const mainW = p ? 10 : 16;
+  nav.style.height = `${height}px`;
+  art.replaceChildren();
+
+  const label = (cls, x, y, ...text) => { const s = el("span", `at ${cls}`, ...text); s.style.left = `${x}px`; s.style.top = `${y}px`; labels.push(s); return s; };
+  const labels = [];
+  const step = STEPS.find((s) => (now - t0) / s <= (p ? 3 : 6)) || STEPS.at(-1);
+  const shift = new Date(now).getTimezoneOffset() * MIN;
+  for (let t = Math.ceil((t0 - shift) / step) * step + shift; X(t) < xNow - (p ? 40 : 52); t += step) {
+    svg("path", { d: `M${X(t)} 24V${height}`, stroke: "var(--channel)", "stroke-width": 1.5 }, art);
+    label("tick", Math.max(20, X(t)), 2, hhmm(t));
+  }
+  svg("rect", { x: xNow, y: 26, width: W - xNow, height: height - 26, fill: mix("var(--ink)", 5, "var(--ground)") }, art);
+  label("tick now", xNow, 2, "now");
+  label("target", W - (p ? 8 : 24), yMain - 32, topics[0].target);
+  outline(art, `M${xNow} ${yMain}H${W}`, mainW, "var(--ink)", "var(--ground)");
+  solid(art, `M0 ${yMain}H${xNow}`, mainW, "var(--ink)");
+
+  let lastX = -99;
+  const hueOfRun = (r) => { const id = Object.keys(snapshot.runs).find((k) => snapshot.runs[k] === r); return `var(--h${topics.find((t) => t.id === id)?.hue ?? 0})`; };
+  landed.forEach((r, i) => {
+    const x = X(msOf(r.landedAt)), hue = hueOfRun(r), number = /\/pull\/(\d+)/.exec(r.pr)?.[1];
+    const dot = svg("circle", { cx: x, cy: yMain, r: mainW / 2 + 3, fill: hue, stroke: "var(--ground)", "stroke-width": 3, "data-landed": r.pr }, art);
+    svg("title", {}, dot).textContent = r.title;
+    if (n) { if (x - lastX > 40 && x < xNow - 24) { label("tick", x, yMain - 30, number ? `#${number}` : ""); lastX = x; } return; }
+    const high = i % 2 === landed.length % 2;
+    svg("path", { d: `M${x} ${yMain - 9}V${yMain - (high ? 37 : 18)}`, stroke: hue, "stroke-width": 2 }, art);
+    label("land", Math.max(x + 12, 170), yMain - (high ? 56 : 36), el("b", "", r.title.length > 26 ? `${r.title.slice(0, 25)}…` : r.title), number ? ` #${number}` : "");
+  });
+
+  topics.forEach((t, i) => {
+    const y = rowY(i), hue = `var(--h${t.hue})`, k = p ? 0.28 : 0.36, lanes = p ? 7 : 9;
+    const people = [...t.members].slice(0, 5), widths = people.map((a) => thick(size(a), k)), total = widths.reduce((a, b) => a + b + 1, -1);
+    const spread = Math.min(p ? 16 : 44, (xr - xNow) / 3 / topics.length), xe = xr - (topics.length - 1 - i) * spread - (p ? 8 : 30);
+    if (t.landed) solid(art, `M${X(msOf(t.run.landedAt))} ${y}V${yMain}`, Math.min(9, total), hue);
+    else {
+      outline(art, `M${xNow} ${y}H${xe - 14}Q${xe} ${y} ${xe} ${y - 14}V${yMain + mainW / 2}`, Math.max(4, Math.min(16, total)), hue, "var(--ground)");
+      if (t.held) solid(art, `M${xe - 22} ${y - 9}V${y + 9}`, 7, "var(--you)");
+    }
+    let off = -total / 2;
+    people.forEach((a, j) => {
+      const w = widths[j], own = y + (j - (people.length - 1) / 2) * lanes, shared = y + off + w / 2, x = X(msOf(a.startedAt) || t0);
+      off += w + 1;
+      const end = t.landed ? X(msOf(t.run.landedAt)) : xNow, isIn = t.joined.includes(a), needs = a.needsYou;
+      const join = isIn && t.events.find((e) => e.joined && e.agent === a.id)?.at;
+      const xj = join ? Math.min(X(msOf(join)), end - 12) : 0;
+      const color = needs ? "var(--you)" : isIn ? hue : mix(hue, 48, "var(--ground)");
+      solid(art, xj > x + 28 ? `M${x} ${own}H${xj - 26}C${xj - 4} ${own} ${xj - 12} ${shared} ${xj + 12} ${shared}H${end}` : `M${x} ${own}H${end}`, w, color);
+      if (groupOf(a) === "working") moving(art, `M${Math.max(x, xNow - 130)} ${own}H${end}`, Math.min(2, w / 2), hue);
+      if (msOf(a.startedAt) > t0) svg("circle", { cx: x, cy: own, r: Math.max(3, w / 2 + 1.5), fill: color }, art);
+    });
+    if (t.cards.some((c) => overlapsOf(c.a, true).length)) svg("circle", { cx: xNow - (p ? 12 : 14), cy: y + 4, r: 6, fill: "var(--clash)", stroke: "var(--ground)", "stroke-width": 2 }, art);
+  });
+  extra.forEach((c, i) => { const y = rowY(topics.length + i); solid(art, `M${X(msOf(c.a.startedAt) || t0)} ${y}H${xNow}`, 5, c.mood === "you" ? "var(--you)" : "var(--h0)"); });
+
+  const note = (t) => { const calls = t.cards.filter((c) => c.mood === "you").length + t.decisions.length; return calls ? "needs you" : t.landed ? "landed" : t.held ? "held by you" : t.tests ? "testing" : t.run.pr ? "PR open" : t.members.length > 1 ? `${t.joined.length} of ${t.members.length} in` : ""; };
+  const tag = (id, title, text, hue, i, you, agent) => {
+    const b = button(`tag${you ? " you" : ""}`, `tag ${id} ${agent || ""}`, () => choose(id, agent), el("b", "", title), el("span", "", text));
+    b.style.left = `${xNow}px`;
+    b.style.top = `${rowY(i) - 14}px`;
+    b.style.maxWidth = `${W - xNow - 10}px`;
+    b.style.setProperty("--hue", `var(--h${hue})`);
+    if (!agent) b.setAttribute("aria-current", String(id === sel));
+    return b;
+  };
+  rebuild(box, [W, Math.floor(now / MIN), sel, height, topics.map((t) => [t.id, t.title, note(t), t.hue]), landed, extra.map((c) => [c.a.id, titleOf(c.a), c.mood])], () => [
+    ...labels,
+    ...topics.map((t, i) => tag(t.id, t.title, note(t), t.hue, i, note(t) === "needs you")),
+    ...extra.map((c, i) => tag(LOOSE, titleOf(c.a), c.mood === "you" ? "needs you" : "no topic yet", 0, topics.length + i, c.mood === "you", c.a.id)),
+  ]);
+}
+
+function draw() {
+  if (!snapshot || !width()) return;
+  drawMap();
+  for (const c of cols.values()) drawColumn(c);
+}
+
+// ---- motion: only what changed moves, and it moves the way the work went
+
+const OUT = "cubic-bezier(.16, 1, .3, 1)";
+const lively = () => !still.matches && !document.hidden && !document.documentElement.hasAttribute("data-swap");
+
+function measure() {
+  const nodes = new Map();
+  for (const n of $("main").querySelectorAll("[data-flip]")) {
+    const r = n.getBoundingClientRect();
+    if (r.width) nodes.set(n.dataset.flip, { r, n, you: n.classList.contains("you"), mode: cols.get(n.closest(".col")?.dataset.flip.slice(4))?.mode });
+  }
+  return { nodes, risen: new Map([...cols].map(([id, c]) => [id, c.risen])), joined: new Set(model?.topics.flatMap((t) => t.joined.map((a) => a.id))) };
+}
+
+function pop(node, delay = 0) {
+  if (!node) return;
+  node.style.transformBox = "fill-box";
+  node.style.transformOrigin = "center";
+  node.animate([{ transform: "scale(1)" }, { transform: "scale(1.7)", offset: 0.35 }, { transform: "scale(1)" }], { duration: 520, delay, easing: OUT });
+}
+
+// A drop of light goes up the branch, from where work joined to where it is now.
+function pulse(c, delay = 0) {
+  if (!c.fill) return;
+  const y = Number(c.fill.getAttribute("y")), h = Number(c.fill.getAttribute("height"));
+  const light = svg("rect", { x: c.fill.getAttribute("x"), y, width: 11, height: Math.min(34, h), rx: 5, fill: "var(--ink)", opacity: 0 }, c.svg);
+  light.animate([{ transform: `translateY(${Math.max(0, h - 34)}px)`, opacity: 0.9 }, { transform: "translateY(0)", opacity: 0 }], { duration: 700, delay, easing: "cubic-bezier(.3, 0, .2, 1)" }).finished.then(() => light.remove(), () => {});
+}
+
+function animate(before) {
+  if (!lively() || !before.nodes.size) return;
+  const after = measure();
+  for (const [key, now] of after.nodes) {
+    const was = before.nodes.get(key);
+    if (was && was.mode !== now.mode) continue;
+    if (!was) {
+      now.n.animate([{ opacity: 0, transform: "translateX(-16px)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: OUT, fill: "backwards", delay: key.startsWith("past") ? 380 : 0 });
+      continue;
+    }
+    const dx = was.r.left - now.r.left, dy = was.r.top - now.r.top;
+    // Columns only slide sideways: what grows above them already moves them down.
+    if (key.startsWith("col") ? Math.abs(dx) > 1 : Math.abs(dy) > 1) now.n.animate([{ transform: `translate(${dx}px, ${key.startsWith("col") ? 0 : dy}px)` }, { transform: "none" }], { duration: 420, easing: OUT });
+    if (now.you && !was.you) {
+      now.n.animate([{ clipPath: "inset(0 100% 0 0 round 9px)" }, { clipPath: "inset(0 0 0 0 round 9px)" }], { duration: 480, easing: OUT });
+      now.n.animate([{ boxShadow: "0 0 0 0 var(--you)" }, { boxShadow: "0 0 0 9px transparent" }], { duration: 900, delay: 380 });
     }
   }
-  for (const id of rows.keys()) if (!seen.has(id)) rows.delete(id);
-  for (const [name, nodes] of Object.entries(groups)) {
-    const box = $(name);
-    const list = box.querySelector(".rows");
-    arrange(list, nodes);
-    list.hidden = nodes.length === 0;
-    const empty = box.querySelector(".empty");
-    if (empty) empty.hidden = nodes.length > 0;
-    else box.hidden = nodes.length === 0;
+  for (const [id, c] of cols) {
+    const old = before.risen.get(id), t = c.topic;
+    if (!old || !c.risen) continue;
+    const arrived = t.joined.filter((a) => !before.joined.has(a.id));
+    for (const a of arrived) fly(before.nodes.get(`agent ${a.id}`), c);
+    if (arrived.length && t.stage < 4) pulse(c, 420);
+    const grown = c.risen.above - old.above;
+    if (c.fill && Math.abs(grown) > 1) {
+      const full = Number(c.fill.getAttribute("height"));
+      c.fill.style.transformBox = "fill-box";
+      c.fill.style.transformOrigin = "bottom";
+      c.fill.animate([{ transform: `scaleY(${Math.max(0, full - grown) / full})` }, { transform: "none" }], { duration: t.stage === 4 ? 800 : 600, easing: OUT });
+    }
+    if (c.risen.stage >= 3 && old.stage < 3) pop(c.dots[0], 260);
+    if (c.risen.stage >= 2 && old.stage < 2) pop(c.dots[1], 160);
+    if (c.risen.stage === 4 && old.stage < 4) land(c);
   }
-  const questions = renderDecisions();
-  const calls = groups.needs.length + questions;
-  const what = questions ? (calls === 1 ? "decision needs" : "things need") : calls === 1 ? "agent needs" : "agents need";
-  setText($("needs-title"), calls ? `${calls} ${what} you` : "Needs you");
-  $("needs").querySelector(".empty").hidden = groups.needs.length + snapshot.plan.decisions.length > 0;
-  setText($("working-title"), groups.working.length ? `Working (${groups.working.length})` : "Working");
-  setText($("finished").querySelector("h2"), `Finished (${groups.finished.length})`);
-  document.title = `${calls ? `(${calls}) ` : ""}${snapshot.repo.split("/").pop()} integrator`;
 }
 
-function renderHistory(history) {
-  const shown = allHistory ? history : history.slice(0, SHORT_HISTORY);
-  $("history").querySelector(".events").replaceChildren(...shown.map((e) => {
-    const li = el("li");
-    const time = stamp(e.at, "");
-    const text = el("span");
-    if (e.title) text.append(el("b", "", e.title), " ");
-    text.append(e.text);
-    li.append(time, text);
-    return li;
-  }));
-  $("history").querySelector(".empty").hidden = history.length > 0;
-  setText($("more"), history.length <= SHORT_HISTORY ? "" : allHistory ? "Show recent only" : `Show all ${history.length}`);
+// The agent's card shrinks into the branch it joined.
+function fly(was, c) {
+  if (!was?.n || was.mode === "rail") return;
+  const ghost = was.n.cloneNode(true), to = c.svg.getBoundingClientRect(), { r } = was;
+  ghost.classList.add("flight");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.inert = true;
+  ghost.style.setProperty("--hue", c.node.style.getPropertyValue("--hue"));
+  Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, transformOrigin: "0 0" });
+  document.body.append(ghost);
+  const dx = to.left + 9 - r.left, dy = to.top + c.rows.now.offsetTop + 15 - r.top;
+  ghost.animate([
+    { transform: "none", opacity: 1, clipPath: "inset(0 round 9px)" },
+    { transform: `translate(${dx}px, ${dy}px) scale(.05, .16)`, opacity: 0.9, clipPath: "inset(0 round 60px)" },
+  ], { duration: 560, easing: "cubic-bezier(.5, 0, .2, 1)" }).finished.finally(() => ghost.remove());
+}
+
+// The one big moment: the branch reaches main, and main takes its colour for a second.
+function land(c) {
+  const box = $("cols"), wash = el("div", "wash"), x = c.node.offsetLeft + 15;
+  wash.style.background = c.node.style.getPropertyValue("--hue");
+  Object.assign(wash.style, { left: "0", top: `${c.node.offsetTop + c.mainAt - 6}px`, width: `${box.scrollWidth}px` });
+  box.style.position = "relative";
+  box.append(wash);
+  const closed = `inset(0 ${box.scrollWidth - x}px 0 ${x}px)`;
+  wash.animate([{ clipPath: closed, opacity: 1 }, { clipPath: "inset(0)", opacity: 1, offset: 0.55, easing: "ease-in" }, { clipPath: "inset(0)", opacity: 0 }], { duration: 1500, delay: 420, easing: OUT, fill: "both" }).finished.finally(() => wash.remove());
+  const dots = $("map").querySelectorAll("[data-landed]");
+  pop(dots[dots.length - 1], 700);
+}
+
+// ---- the page
+
+// The clicked topic grows while the others give way.
+function choose(topic, agent) {
+  picked = topic;
+  open = agent || (narrow() ? null : open);
+  tie = null;
+  const go = () => { render(); reveal(topic); };
+  if (!document.startViewTransition || !lively()) { go(); return; }
+  const name = () => [...cols.values()].forEach((c, i) => { c.node.style.viewTransitionName = `topic-${i}`; });
+  name();
+  document.documentElement.toggleAttribute("data-swap", true);
+  document.startViewTransition(() => { go(); name(); }).finished.finally(() => {
+    for (const c of cols.values()) c.node.style.viewTransitionName = "";
+    document.documentElement.removeAttribute("data-swap");
+  });
+}
+
+function reveal(topic) {
+  const box = $("cols"), node = cols.get(topic)?.node;
+  if (!node) return;
+  if (box.scrollWidth > box.clientWidth) node.scrollIntoView({ block: "nearest", inline: "nearest" });
+  // On a phone the map can fill the screen: show what the tap opened.
+  if (node.getBoundingClientRect().top > innerHeight - 160) node.scrollIntoView({ block: "start", behavior: lively() ? "smooth" : "auto" });
+}
+
+function renderSay() {
+  const calls = snapshot.agents.filter((a) => a.needsYou).sort((x, y) => (waitingSince(x) || "").localeCompare(waitingSince(y) || ""));
+  const open = snapshot.plan.decisions.filter((d) => !asked({ decision: d.id }));
+  const busy = snapshot.agents.filter((a) => BUSY.has(a.status) && !a.needsYou && !a.integrator).length;
+  const columnOf = (a) => model.columns.find((t) => t.members.some((m) => m.id === a.id))?.id;
+  const who = (a) => button("", `say ${a.id}`, () => choose(columnOf(a), a.id), titleOf(a));
+  rebuild($("say"), [calls.map((a) => [a.id, a.title, a.needsReason, waitingSince(a), columnOf(a)]), open, busy], () => {
+    const out = [];
+    if (calls.length === 1) out.push(who(calls[0]), ...(calls[0].needsReason === "failed" ? [" failed and waits for you"] : [stamp(waitingSince(calls[0]), "waited")]), ". ");
+    else if (calls.length === 2) out.push(who(calls[0]), " and ", who(calls[1]), " wait for you. ");
+    else if (calls.length) out.push(`${calls.length} agents wait for you, `, who(calls[0]), " the longest. ");
+    if (open.length === 1) {
+      const t = model.topics.find((x) => x.id === open[0].topic);
+      out.push("One choice to make", ...(t ? [" on ", button("", `say ${t.id}`, () => choose(t.id), t.title)] : []), ".");
+    } else if (open.length) out.push(`${open.length} choices to make.`);
+    if (!out.length) out.push("Nothing needs you. ", busy ? `${plural(busy, "agent")} ${busy === 1 ? "is" : "are"} working.` : "No agent is running.");
+    return out;
+  });
+  const n = calls.length + open.length;
+  document.title = `${n ? `(${n}) ` : ""}${snapshot.repo.split("/").pop()} integrator`;
 }
 
 function renderHealth() {
@@ -527,24 +893,46 @@ function renderHealth() {
   if (lost) {
     notice = "Lost contact with the integrator. Retrying. If this lasts, start it again from its thread.";
   } else if (snapshot?.t3Error) {
-    const since = snapshot.t3SeenAt ? ` Agents are shown as of ${ago(snapshot.t3SeenAt)}${ago(snapshot.t3SeenAt) === "just now" ? "" : " ago"}.` : "";
+    const since = snapshot.t3SeenAt ? ` Agents are shown as of ${hhmm(snapshot.t3SeenAt)}.` : "";
     notice = `T3 Code is not answering.${since} Check that T3 Code is running.`;
   }
   setText($("notice"), notice);
   const self = snapshot?.agents.find((a) => a.integrator);
   const planning = self && BUSY.has(self.status) && !self.needsYou;
-  setText($("live"), lost ? "Offline" : snapshot?.t3Error ? "Outdated" : planning ? "Live, planning" : snapshot ? "Live" : "Connecting");
+  setText($("live"), lost ? "offline" : snapshot?.t3Error ? "outdated" : planning ? "live, planning" : snapshot ? "live" : "connecting");
+  $("live").toggleAttribute("data-old", !snapshot || Boolean(snapshot.t3Error));
+  document.body.toggleAttribute("data-lost", lost);
+}
+
+function renderFolds() {
+  const { finished } = model, box = $("finished");
+  box.hidden = finished.length === 0;
+  setText(box.querySelector("summary"), `Finished (${finished.length})`);
+  // Hundreds of them can pile up; build them when asked for.
+  const shown = box.open ? finished : [];
+  rebuild(box.querySelector("ul"), [shown.map(agentView), open, narrow(), shown.some((a) => a.id === open) && aboutView(shown.find((a) => a.id === open))], () => shown.map((a) => card({ a, mood: "idle" }, { id: "", members: [] }, "list")));
+  const { history } = snapshot, log = $("history");
+  log.hidden = history.length === 0;
+  rebuild(log.querySelector("ol"), log.open && history, () => (log.open ? history.map((e) => el("li", "", stamp(e.at, "clock"), el("span", "", e.title && el("b", "", e.title), e.title && " ", e.text))) : []));
 }
 
 function render() {
   renderHealth();
   if (!snapshot) return;
+  const before = measure();
+  model = buildModel();
   $("main").setAttribute("aria-busy", "false");
   setText($("repo"), snapshot.repo);
-  renderAgents(snapshot.agents);
-  renderConflicts();
-  renderRoutes();
-  renderHistory(snapshot.history);
+  setText($("predict"), snapshot.predictError ? "Some worktrees could not be compared, so conflicts may be missing." : "");
+  $("predict").title = snapshot.predictError;
+  renderSay();
+  rebuild($("choices"), [model.choices, model.choices.map((d) => asked({ decision: d.id })?.option), canAct()], () => model.choices.map(choice));
+  $("choices").hidden = model.choices.length === 0;
+  renderColumns();
+  setText($("empty"), model.columns.length ? "" : snapshot.t3SeenAt || snapshot.t3Error ? "No agent is at work. Start one in T3 Code, and it shows up here." : "");
+  renderFolds();
+  draw();
+  animate(before);
 }
 
 function connect() {
@@ -560,18 +948,31 @@ function connect() {
   };
 }
 
-$("more").addEventListener("click", () => { allHistory = !allHistory; renderHistory(snapshot.history); });
-$("routes").addEventListener("click", (e) => {
-  const button = e.target.closest("[data-agent]");
-  if (button) reveal(button.dataset.agent);
+for (const id of ["finished", "history"]) $(id).addEventListener("toggle", () => { if (model) renderFolds(); });
+document.addEventListener("click", (e) => { if (tie && !e.target.closest(".clash")) { tie = null; render(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !snapshot || e.target.tagName === "SELECT") return;
+  if (tie) tie = null;
+  else if (narrow() || $("finished").contains(document.activeElement)) open = null;
+  else return;
+  render();
 });
 // The watcher slows down when nobody is looking.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { source?.close(); source = null; } else if (!source) connect();
 });
+let seenWidth = 0;
+new ResizeObserver(() => {
+  if (!snapshot) return;
+  if (width() !== seenWidth) { seenWidth = width(); document.documentElement.toggleAttribute("data-swap", true); render(); document.documentElement.removeAttribute("data-swap"); }
+  else for (const c of cols.values()) drawColumn(c); // a font or a long text changed the height
+}).observe(document.body);
+
+let minute = 0;
 setInterval(() => {
-  for (const r of rows.values()) if (r.updatedAt) setText(r.when, ago(r.updatedAt));
-  for (const t of document.querySelectorAll("time")) tickTime(t);
-  renderHealth();
-}, 15000);
+  if (!snapshot || document.hidden) return;
+  tickTimes(document);
+  for (const c of cols.values()) if (c.topic.tests) drawColumn(c);
+  if (Math.floor(Date.now() / MIN) !== minute) { minute = Math.floor(Date.now() / MIN); renderHealth(); renderColumns(); draw(); }
+}, 1000);
 if (!document.hidden) connect();

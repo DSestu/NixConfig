@@ -53,6 +53,7 @@ type Thread struct {
 	Title               string `json:"title"`
 	Link                string `json:"link"`
 	Status              string `json:"status"`
+	CreatedAt           string `json:"createdAt"`
 	UpdatedAt           string `json:"updatedAt"`
 	WaitingForInput     bool   `json:"waitingForInput"`
 	Settled             bool   `json:"settled"`

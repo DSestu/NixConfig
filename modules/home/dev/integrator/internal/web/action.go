@@ -18,6 +18,7 @@ type Actions struct {
 	Dir   string
 	Token string
 	Kick  func()
+	Page  string // serve the page from this directory instead of the embedded copy
 }
 
 // NewToken returns a random token.

@@ -143,7 +143,7 @@ func (e *Env) Land(ctx context.Context, id, title string) (Landed, error) {
 		if p, err = e.pull(ctx, r.Path, r.Branch); err != nil {
 			return Landed{}, err
 		}
-		e.event("pr", "", "Opened "+p.URL)
+		e.event("pr", t.ID, "", "Opened "+p.URL)
 	} else if p.BaseRefName != base {
 		if _, err := run(ctx, r.Path, "gh", "pr", "edit", p.URL, "--base", base); err != nil {
 			return Landed{}, err
@@ -186,8 +186,12 @@ func (e *Env) landed(ctx context.Context, t state.Topic, r state.Run, p pull) (L
 	if _, err := e.target(ctx, t); err != nil { // so that the squash commit exists here
 		return Landed{PR: p.URL, State: "merged"}, err
 	}
-	err := state.EditRun(e.Dir, t.ID, func(r *state.Run) { r.State, r.Squash, r.Tip = "merged", p.MergeCommit.OID, p.HeadRefOid })
-	e.event("landed", "", "“"+t.Title+"” landed on "+t.Target)
+	now := time.Now()
+	err := state.EditRun(e.Dir, t.ID, func(r *state.Run) {
+		r.State, r.Squash, r.Tip = "merged", p.MergeCommit.OID, p.HeadRefOid
+		r.Title, r.LandedAt = t.Title, &now
+	})
+	e.event("landed", t.ID, "", "“"+t.Title+"” landed on "+t.Target)
 	res := Landed{PR: p.URL, State: "merged", Next: "Ask the user before removing anything.", Remove: []string{}, Kept: []string{}}
 	// Only what is wholly in the PR may be offered for removal: work goes on while checks run.
 	landed := func(path string) bool {

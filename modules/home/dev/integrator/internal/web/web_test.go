@@ -26,7 +26,7 @@ func (s source) Subscribe() (<-chan state.Snapshot, func()) {
 
 func TestPage(t *testing.T) {
 	h := Handler(source{}, Actions{Token: "secret"})
-	for path, kind := range map[string]string{"/": "text/html", "/app.css": "text/css", "/app.js": "text/javascript", "/api/state": "application/json"} {
+	for path, kind := range map[string]string{"/": "text/html", "/app.css": "text/css", "/app.js": "text/javascript", "/fonts/mona-sans-latin.woff2": "font/woff2", "/api/state": "application/json"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), kind) {

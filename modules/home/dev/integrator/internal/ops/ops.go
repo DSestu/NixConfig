@@ -76,7 +76,7 @@ func (e *Env) agent(id string) (state.Agent, error) {
 	return state.Agent{}, fmt.Errorf("agent %q is not listed any more", id)
 }
 
-func (e *Env) event(kind, agent, text string) {
+func (e *Env) event(kind, topic, agent, text string) {
 	title := ""
 	for _, a := range e.Snap.Agents {
 		if a.ID == agent {
@@ -84,7 +84,7 @@ func (e *Env) event(kind, agent, text string) {
 		}
 	}
 	// The history is a courtesy: the work itself is recorded in Git and in the run.
-	_ = state.AppendEvents(filepath.Join(e.Dir, "events.jsonl"), []state.Event{{At: time.Now(), Kind: kind, AgentID: agent, Title: title, Text: text}})
+	_ = state.AppendEvents(filepath.Join(e.Dir, "events.jsonl"), []state.Event{{At: time.Now(), Kind: kind, Topic: topic, AgentID: agent, Title: title, Text: text}})
 }
 
 // branchOf is the topic's integration branch, also for a topic with a single worktree.

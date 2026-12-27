@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/DSestu/NixConfig/integrator/internal/state"
@@ -31,16 +32,19 @@ func Handler(src Source, act Actions) http.Handler {
 	if err != nil {
 		panic(err) // the directory is embedded at build time
 	}
-	mux := http.NewServeMux()
-	index, err := fs.ReadFile(page, "index.html")
-	if err != nil {
-		panic(err)
+	if act.Page != "" {
+		page = os.DirFS(act.Page)
 	}
-	index = bytes.Replace(index, []byte("{{token}}"), []byte(act.Token), 1)
+	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(page))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		index, err := fs.ReadFile(page, "index.html")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(index)
+		_, _ = w.Write(bytes.Replace(index, []byte("{{token}}"), []byte(act.Token), 1))
 	})
 	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, req *http.Request) { act.serve(w, req, src.Current()) })
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) {
@@ -50,7 +54,7 @@ func Handler(src Source, act Actions) http.Handler {
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, req *http.Request) { stream(w, req, src) })
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "SAMEORIGIN") // no clicks through another site's frame
 		h.Set("Referrer-Policy", "no-referrer")
