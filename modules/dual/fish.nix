@@ -147,7 +147,8 @@
         # Pane ids (%N) stay fixed across splits; pane indices renumber.
         set -l term (tmux new-session -d -s $s -c $root -P -F '#{pane_id}')
         set -l dash (tmux split-window -h -l 87% -t $term -c $root -P -F '#{pane_id}' 'pr-dash')
-        tmux split-window -v -l 35% -t $dash -c $root 'diffnav --watch'
+        # No diff while the session is detached: git diff on /mnt/* is costly.
+        tmux split-window -v -l 35% -t $dash -c $root diffnav --watch --watch-interval 10s --watch-cmd '[ "$(tmux display -pt "$TMUX_PANE" "#{session_attached}")" = 0 ] || git diff'
         tmux split-window -v -t $term -c $root
         tmux select-pane -t $term
       end
