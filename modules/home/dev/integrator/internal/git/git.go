@@ -29,6 +29,7 @@ type File struct {
 // Worktree is one checkout of the repo.
 type Worktree struct {
 	Path      string    `json:"path"`
+	Head      string    `json:"-"`
 	Branch    string    `json:"branch"`
 	Detached  bool      `json:"detached"`
 	Ahead     int       `json:"ahead"`
@@ -39,23 +40,29 @@ type Worktree struct {
 }
 
 func run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return runWith(ctx, dir, nil, "", args...)
+}
+
+// runWith adds env and stdin. Output is returned with an error too: merge-tree needs both.
+func runWith(ctx context.Context, dir string, env []string, stdin string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	// fsmonitor is a configurable command, and it can write to the index.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &stdout, &stderr
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, strings.NewReader(stdin), &stdout, &stderr
 	cmd.WaitDelay = time.Second
 	// Inherited from a hook, these would point every call at another repo.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(e string) bool {
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool {
 		k, _, _ := strings.Cut(e, "=")
-		return k == "GIT_DIR" || k == "GIT_WORK_TREE" || k == "GIT_INDEX_FILE" || k == "GIT_COMMON_DIR"
-	})
+		return k == "GIT_DIR" || k == "GIT_WORK_TREE" || k == "GIT_INDEX_FILE" || k == "GIT_COMMON_DIR" ||
+			k == "GIT_OBJECT_DIRECTORY" || k == "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+	}), env...)
 	if err := cmd.Run(); err != nil {
 		if msg, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n"); msg != "" {
 			err = errors.New(msg)
 		}
-		return nil, fmt.Errorf("git %s: %w", args[0], err)
+		return stdout.Bytes(), fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return stdout.Bytes(), nil
 }
@@ -77,6 +84,8 @@ func parseWorktrees(out string) []Worktree {
 		switch key {
 		case "worktree":
 			w = Worktree{Path: val, Files: []File{}}
+		case "HEAD":
+			w.Head = val
 		case "branch":
 			w.Branch = strings.TrimPrefix(val, "refs/heads/")
 		case "detached":

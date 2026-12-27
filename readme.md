@@ -772,7 +772,10 @@ version wedges the entire tmux server when you drag a window edge).
 **`integrator`** is a live local page over the T3 Code agents working on
 a repo: who does what in which worktree, and who is waiting for you. Say
 "start the integrator" in a thread (skill `sestu-integrator`), or run
-`integrator start` in the repo. It only watches for now; see
+`integrator start` in the repo. It also predicts conflicts between
+worktrees, uncommitted work included, and shows how it would route the work
+into PRs; it changes nothing yet. With `--tailscale` the page is reachable
+from your other devices, for your own Tailscale account only. See
 [`docs/spec-integrator.md`](docs/spec-integrator.md).
 
 **`sesh`** is the session picker behind `ctrl-g` and `prefix+S`, over

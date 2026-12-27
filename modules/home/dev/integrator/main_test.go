@@ -122,8 +122,8 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
-func TestLocalOnly(t *testing.T) {
-	h := localOnly(4780, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+func TestGuardLocal(t *testing.T) {
+	h := guard(4780, tailnet{}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	for host, want := range map[string]int{"127.0.0.1:4780": 200, "localhost:4780": 200, "evil.test:4780": 403} {
 		req := httptest.NewRequest("GET", "/api/state", nil)
 		req.Host = host

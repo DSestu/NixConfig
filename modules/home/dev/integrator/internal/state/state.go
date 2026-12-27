@@ -5,9 +5,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,6 +32,10 @@ type Snapshot struct {
 	T3Error       string     `json:"t3Error"`
 	Agents        []Agent    `json:"agents"`
 	History       []Event    `json:"history"` // newest first
+
+	Overlaps     []git.Overlap `json:"overlaps"`
+	PredictError string        `json:"predictError"`
+	Plan         Plan          `json:"plan"`
 }
 
 // Agent is one thread, or one worktree without a thread.
@@ -49,6 +55,21 @@ type Agent struct {
 	UpdatedAt      string        `json:"updatedAt"`
 	Worktree       *git.Worktree `json:"worktree"`
 	SharedCheckout bool          `json:"sharedCheckout"`
+	Integrator     bool          `json:"integrator"` // the thread that runs the integrator itself
+}
+
+var busy = []string{"preparing", "queued", "starting", "running", "waiting"}
+
+// Busy reports whether the agent is in the middle of a turn.
+func (a Agent) Busy() bool { return slices.Contains(busy, a.Status) }
+
+// Open reports whether the agent still matters: it works, waits, or left unlanded work.
+func (a Agent) Open() bool {
+	if a.Settled {
+		return false
+	}
+	w := a.Worktree
+	return a.NeedsYou || a.Busy() || w != nil && !a.SharedCheckout && (len(w.Files) > 0 || w.Ahead > 0 || w.Error != "")
 }
 
 // Event is one line of the history.
@@ -165,6 +186,21 @@ func Diff(prev, next Snapshot) []Event {
 		}
 	}
 
+	was, is := conflicts(prev), conflicts(next)
+	for key, o := range is {
+		if _, old := was[key]; !old {
+			add("conflict", "", "", conflictText(next, o)+" change the same lines in "+files(o.Files))
+		}
+	}
+	for key, o := range was {
+		if _, still := is[key]; !still {
+			add("conflict_gone", "", "", conflictText(prev, o)+" no longer conflict")
+		}
+	}
+	if at := next.Plan.UpdatedAt; at != nil && !reflect.DeepEqual(prev.Plan.Topics, next.Plan.Topics) {
+		add("planned", "", "", "Integrator updated the planned routes")
+	}
+
 	// Before T3 first answers, every thread would look new.
 	if prev.T3SeenAt == nil {
 		return events
@@ -201,7 +237,6 @@ func Diff(prev, next Snapshot) []Event {
 
 // progress words a status change, or returns "" for one nobody needs to read about.
 func progress(from, to string) string {
-	busy := []string{"preparing", "queued", "starting", "running", "waiting"}
 	switch {
 	case from == to, slices.Contains(busy, from) && slices.Contains(busy, to):
 		return ""
@@ -217,6 +252,38 @@ func progress(from, to string) string {
 		return "Was cancelled"
 	}
 	return ""
+}
+
+func conflicts(s Snapshot) map[string]git.Overlap {
+	m := map[string]git.Overlap{}
+	for _, o := range s.Overlaps {
+		if o.Conflict {
+			m[o.A+"\x00"+o.B] = o
+		}
+	}
+	return m
+}
+
+func conflictText(s Snapshot, o git.Overlap) string {
+	names := map[string]string{s.Root: "The main checkout"}
+	for _, a := range s.Agents {
+		if a.Worktree != nil && !a.SharedCheckout && names[a.Worktree.Path] == "" {
+			names[a.Worktree.Path] = "“" + name(a) + "”"
+		}
+	}
+	for _, p := range []string{o.A, o.B} {
+		if names[p] == "" {
+			names[p] = filepath.Base(p)
+		}
+	}
+	return names[o.A] + " and " + names[o.B]
+}
+
+func files(list []string) string {
+	if len(list) == 1 {
+		return list[0]
+	}
+	return fmt.Sprintf("%d files", len(list))
 }
 
 func trees(s Snapshot) map[string]*git.Worktree {

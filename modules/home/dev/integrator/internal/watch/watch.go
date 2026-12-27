@@ -29,10 +29,12 @@ const (
 // Config is what the watcher reads from and writes to.
 type Config struct {
 	Repo, Root, DefaultRef, StateDir string
+	Thread                           string // the integrator agent's own thread, "" if none
 
 	T3        t3.Client
 	Worktrees func(ctx context.Context) ([]git.Worktree, error)
 	Scan      func(ctx context.Context, w git.Worktree) git.Worktree
+	Predict   func(ctx context.Context, w []git.Worktree) ([]git.Overlap, error)
 	Now       func() time.Time
 }
 
@@ -56,6 +58,7 @@ type Watcher struct {
 	t3Error   string
 	seeded    bool
 	published []byte
+	waker     waker
 
 	mu      sync.Mutex
 	current state.Snapshot
@@ -74,7 +77,7 @@ func New(cfg Config) (*Watcher, error) {
 		subs: map[chan state.Snapshot]bool{}, kick: make(chan struct{}, 1),
 		current: state.Snapshot{
 			Repo: cfg.Repo, Root: cfg.Root, DefaultBranch: git.BranchName(cfg.DefaultRef),
-			Agents: []state.Agent{}, History: history,
+			Agents: []state.Agent{}, History: history, Overlaps: []git.Overlap{}, Plan: state.EmptyPlan(),
 		},
 	}, nil
 }
@@ -108,7 +111,15 @@ func (w *Watcher) Tick(ctx context.Context) {
 	w.readWorktrees(ctx)
 	// Commands killed by a shutdown are not news.
 	if ctx.Err() == nil {
-		w.publish()
+		w.publish(ctx)
+	}
+}
+
+// Kick makes Run refresh now.
+func (w *Watcher) Kick() {
+	select {
+	case w.kick <- struct{}{}:
+	default:
 	}
 }
 
@@ -257,7 +268,7 @@ func (w *Watcher) readWorktrees(ctx context.Context) {
 		paths[wt.Path] = true
 		// Branch and HEAD state come from the cheap list, on every tick.
 		if s, ok := w.scans[wt.Path]; ok {
-			s.Branch, s.Detached = wt.Branch, wt.Detached
+			s.Head, s.Branch, s.Detached = wt.Head, wt.Branch, wt.Detached
 			list[i] = s
 		}
 	}
@@ -269,12 +280,49 @@ func (w *Watcher) readWorktrees(ctx context.Context) {
 	w.worktrees = list
 }
 
-func (w *Watcher) publish() {
+// predict compares the worktrees that hold unlanded work of an agent that is not settled.
+func (w *Watcher) predict(ctx context.Context, next *state.Snapshot) {
+	live := map[string]bool{}
+	for _, a := range next.Agents {
+		if a.Worktree != nil && !a.Settled {
+			live[a.Worktree.Path] = true
+		}
+	}
+	var candidates []git.Worktree
+	for _, wt := range w.worktrees {
+		if live[wt.Path] && wt.Error == "" && wt.Head != "" && len(wt.Files) > 0 {
+			candidates = append(candidates, wt)
+		}
+	}
+	overlaps, err := w.cfg.Predict(ctx, candidates)
+	next.PredictError = ""
+	if err != nil {
+		next.PredictError = err.Error()
+	}
+	if overlaps != nil {
+		next.Overlaps = overlaps
+	}
+}
+
+func (w *Watcher) publish(ctx context.Context) {
 	prev := w.Current()
 	next := prev
 	next.GeneratedAt = time.Time{}
 	next.T3SeenAt, next.T3Error = w.seenAt, w.t3Error
 	next.Agents = state.Join(w.joinInput(), w.worktrees)
+	for i := range next.Agents {
+		next.Agents[i].Integrator = w.cfg.Thread != "" && next.Agents[i].ThreadID == w.cfg.Thread
+	}
+	w.predict(ctx, &next)
+	if plan, err := state.ReadPlan(filepath.Join(w.cfg.StateDir, "plan.json")); err != nil {
+		log.Print(err)
+	} else {
+		next.Plan = plan
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	defer func() { w.wake(ctx, w.Current()) }()
 
 	same, err := json.Marshal(next)
 	if err != nil {
@@ -337,10 +385,7 @@ func (w *Watcher) Subscribe() (<-chan state.Snapshot, func()) {
 	}
 	w.subs[ch] = true
 	if len(w.subs) == 1 {
-		select {
-		case w.kick <- struct{}{}:
-		default:
-		}
+		w.Kick()
 	}
 	return ch, func() {
 		w.mu.Lock()

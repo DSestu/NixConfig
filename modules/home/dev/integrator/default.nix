@@ -4,7 +4,8 @@
   gitMinimal,
 }:
 # integrator: live page over the agents and worktrees of a repo.
-# Spec in docs/spec-integrator.md. Needs `git` and `t3` on PATH at runtime.
+# Spec in docs/spec-integrator.md. Needs `git` and `t3` on PATH at
+# runtime, and `tailscale` for --tailscale.
 buildGoModule {
   pname = "integrator";
   version = "0.1.0";
