@@ -1,5 +1,5 @@
 // Package ops changes branches on behalf of the integrator agent. It works only on
-// integration/* branches, in worktrees of its own, and never forces, resets or deletes.
+// integration/* branches, in worktrees of its own, and never forces or resets. Only Clean deletes.
 package ops
 
 import (

@@ -196,7 +196,7 @@ func (e *Env) landed(ctx context.Context, t state.Topic, r state.Run, p pull) (L
 		r.Title, r.LandedAt = t.Title, &now
 	})
 	e.event("landed", t.ID, "", "“"+t.Title+"” landed on "+t.Target)
-	res := Landed{PR: p.URL, State: "merged", Next: "Ask the user before removing anything.", Remove: []string{}, Kept: []string{}}
+	res := Landed{PR: p.URL, State: "merged", Next: "Settle the finished threads, then run integrator clean.", Remove: []string{}, Kept: []string{}}
 	// Only what is wholly in the PR may be offered for removal: work goes on while checks run.
 	landed := func(path string) bool {
 		head, err1 := git(ctx, path, "rev-parse", "HEAD")

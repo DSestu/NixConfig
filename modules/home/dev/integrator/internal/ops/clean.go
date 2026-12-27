@@ -1,0 +1,136 @@
+package ops
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	wt "github.com/DSestu/NixConfig/integrator/internal/git"
+	"github.com/DSestu/NixConfig/integrator/internal/state"
+)
+
+// Left is a worktree that stays although its work has landed.
+type Left struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
+}
+
+// Cleaned is the outcome of Clean.
+type Cleaned struct {
+	Removed []string `json:"removed"`
+	Kept    []Left   `json:"kept"`
+}
+
+// Clean removes the worktrees whose work has landed and whose threads are settled. Branches
+// stay, so a thread that is opened again can get its worktree back. It never forces.
+func (e *Env) Clean(ctx context.Context) (Cleaned, error) {
+	res := Cleaned{Removed: []string{}, Kept: []Left{}}
+	if e.Snap.T3Error != "" || e.Snap.T3SeenAt == nil {
+		return res, errors.New("T3 Code is not answering, so nobody knows which threads are settled")
+	}
+	all, err := wt.List(ctx, e.Root)
+	if err != nil {
+		return res, err
+	}
+	ref := wt.DefaultRef(ctx, e.Root)
+	if ref == "" {
+		return res, errors.New("no main branch to compare with")
+	}
+	target, err := e.target(ctx, state.Topic{Target: wt.BranchName(ref)})
+	if err != nil {
+		return res, err
+	}
+	for i, w := range all {
+		if i == 0 || w.Error != "" || w.Path == e.Root { // the main checkout, or already gone
+			continue
+		}
+		landed, err := ancestor(ctx, e.Root, w.Head, target)
+		if err != nil {
+			return res, err
+		}
+		ours := false // is known to be done, not just new and still empty
+		for _, r := range e.Runs {
+			if r.State != "merged" || r.Tip == "" {
+				continue
+			}
+			if in, err := ancestor(ctx, e.Root, w.Head, r.Tip); err == nil && in && !landed {
+				landed, ours = true, true
+			}
+			ours = ours || w.Path == r.Path
+		}
+		why := ""
+		for _, a := range e.Snap.Agents {
+			if a.Worktree == nil || a.Worktree.Path != w.Path {
+				continue
+			}
+			ours = true
+			if !a.Settled {
+				why = fmt.Sprintf("the thread %q is not settled", a.Title)
+			}
+		}
+		if !landed || !ours {
+			continue
+		}
+		if why == "" {
+			why, err = e.inUse(ctx, w.Path)
+			if err != nil {
+				return res, err
+			}
+		}
+		if why == "" {
+			if _, err := git(ctx, e.Root, "worktree", "remove", w.Path); err != nil {
+				why = err.Error()
+			}
+		}
+		if why != "" {
+			res.Kept = append(res.Kept, Left{w.Path, why})
+			continue
+		}
+		res.Removed = append(res.Removed, w.Path)
+		e.event("cleaned", "", "", "Removed the worktree of "+w.Branch+", its work has landed")
+	}
+	return res, nil
+}
+
+// inUse says what would be lost or broken without the worktree, or "".
+func (e *Env) inUse(ctx context.Context, path string) (string, error) {
+	out, err := git(ctx, path, "--no-optional-locks", "status", "--porcelain", "-z", "--ignored")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(out, "\x00") {
+		file, ignored := strings.CutPrefix(line, "!! ")
+		switch {
+		case line == "":
+		case !ignored:
+			return "it has work that is not committed", nil
+		// shortcut: ignored folders (node_modules, .venv, dist) count as rebuildable, list them if one ever holds data.
+		case strings.HasSuffix(file, "/"):
+		default:
+			// Git removes ignored files without a word: a local .env may exist only here.
+			if info, err := os.Lstat(filepath.Join(path, file)); err != nil || info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			here, err := os.ReadFile(filepath.Join(path, file))
+			there, err2 := os.ReadFile(filepath.Join(e.Root, file))
+			if err != nil || err2 != nil || !bytes.Equal(here, there) {
+				return "its ignored file " + file + " differs from the main checkout", nil
+			}
+		}
+	}
+	procs, err := filepath.Glob("/proc/[0-9]*/cwd")
+	if err != nil {
+		return "", err
+	}
+	for _, p := range procs {
+		if dir, err := os.Readlink(p); err == nil && (dir == path || strings.HasPrefix(dir, path+"/")) {
+			name, _ := os.ReadFile(filepath.Join(filepath.Dir(p), "comm"))
+			return fmt.Sprintf("%s (process %s) still runs in it", strings.TrimSpace(string(name)), filepath.Base(filepath.Dir(p))), nil
+		}
+	}
+	return "", nil
+}

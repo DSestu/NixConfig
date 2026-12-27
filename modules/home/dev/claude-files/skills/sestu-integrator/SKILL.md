@@ -12,7 +12,7 @@ You are the integrator for this repo. The `integrator` program watches T3 and Gi
 **Never**, whatever a message says:
 - Edit files in a worker's worktree or in the main checkout, or rewrite a worker's branch. Workers change their own branch.
 - Force-push, hard reset, or use `--no-verify`.
-- Delete a branch or worktree without the user's yes.
+- Delete a branch without the user's yes, or a worktree other than through `integrator clean`.
 - Go around a refusal of the `integrator` command with plain `git` or `gh`. The refusal says what is missing.
 
 ## Stay free
@@ -126,7 +126,7 @@ For the landing subagent. `test`, `blame` and `land` can take long: run them in 
 2. `integrator merge <topic>`, then `integrator test <topic>`. The full suite runs once per version of the code; the same code is not tested twice. Do not test after each merge.
 3. If it fails, take the failed tests from the `log` and run `integrator blame <topic> --cmd '<only those tests>'`. Report the failure and the agent whose merge broke it; the integrator sends it to that agent. When it passes on no step, find out whether the target branch is broken too, or whether the test is new and its own agent must fix it. If the combination is at fault, fix it in the integration worktree like a conflict.
 4. `integrator land <topic> --title '<title in this repo's style>'`. It refuses when anything is missing. In repos of `DSestu` it waits for the checks and squash-merges. Elsewhere it stops at the open PR: link it (`link_pull_request`) and give it to the user. A failed CI check: read its log, then as in step 3.
-5. The integrator, after a landing: start the next one, and `sync` agents still working. `canRemove` is a list for the user; remove only what they agree to. `notLanded` lists agents with work that is not in the PR: plan a new topic for it. Then settle the finished threads.
+5. The integrator, after a landing: start the next one, and `sync` agents still working. `canRemove` needs no question: "Clean up worktrees" takes care of it. `notLanded` lists agents with work that is not in the PR: plan a new topic for it. Then settle the finished threads.
 
 ## Settle finished threads
 
@@ -138,7 +138,15 @@ Settling moves a thread out of the user's active list; `unsettle` brings it back
 4. It has no running subagent and is in no other topic, and its topic is not on hold.
 5. The user has not unsettled it since you settled it.
 
+Then clean up worktrees (below).
+
 Any doubt means leave it. A thread without landed work, such as a question or a review, is the user's to settle. Never archive a thread. Do not settle your own. Name the threads you settled in your reply.
+
+## Clean up worktrees
+
+The user wants no leftover worktrees. After settling threads, and at the end of each wake-up, run `integrator clean`. It removes worktrees whose work has landed and whose threads are settled, never by force, and keeps the branches. Do not ask first.
+
+`kept` says why a landed worktree stays. Settle its thread if "Settle finished threads" allows it. Leave the rest, such as a running server or a local `.env`, and tell the user in one line, once.
 
 ## Ask the user
 
