@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>T3 Code thread animations — proposal</title>
+<style>
+  :root { font-family: Inter, system-ui, sans-serif; }
+  body { margin: 0; color: var(--foreground, #1d2129); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lede { margin: 0 0 16px; font-size: 14px; color: var(--muted-foreground, #4b5563); }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  .item { display: grid; gap: 4px; }
+  .note { font-size: 12px; color: var(--muted-foreground, #4b5563); line-height: 1.35; }
+  .note b { color: var(--foreground, #1d2129); }
+  button.replay { justify-self: start; font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+                  border: 1px solid var(--border, #d1d5db); background: var(--secondary, #f3f4f6); color: var(--foreground, #1d2129); }
+
+  /* ---------- a T3-like sidebar row ---------- */
+  .row {
+    --c: #64748b; --card: #1d212a; --text: #e6e8ee; --muted: #9aa0ad;
+    position: relative; overflow: hidden; isolation: isolate;
+    display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center;
+    padding: 8px 10px; border-radius: 8px; background: var(--card); color: var(--text);
+    border: 1px solid color-mix(in oklab, var(--c) 35%, #2a2f3a); font-size: 13px;
+  }
+  .row .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+  .row .status { font-size: 11.5px; font-weight: 600; color: var(--c); display: flex; align-items: center; gap: 4px; }
+  .row .meta { grid-column: 1 / -1; font-size: 11px; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+
+  /* =================== statuses =================== */
+
+  /* 1 Connecting / Reconnecting — grey, dashed edge marching */
+  .connecting { --c: #94a3b8; border-style: dashed; animation: march 1.2s linear infinite; filter: saturate(.4); }
+  @keyframes march { 50% { border-color: color-mix(in oklab, var(--c) 80%, transparent); } }
+  /* Offline — static, desaturated, no motion */
+  .offline { --c: #94a3b8; border-style: dashed; filter: grayscale(1); opacity: .6; }
+
+  /* 2 Setting up — barber-pole bar along the bottom */
+  .preparing::after { content: ""; position: absolute; inset: auto 0 0 0; height: 3px;
+    background: repeating-linear-gradient(-45deg, var(--c) 0 6px, transparent 6px 12px); background-size: 34px 3px;
+    animation: pole .8s linear infinite; }
+  .preparing { --c: #3b82f6; }
+  @keyframes pole { to { background-position: 34px 0; } }
+
+  /* 3 Working — light band sweeping across the row */
+  .working { --c: #3b82f6; }
+  .working::before { content: ""; position: absolute; inset: 0; z-index: -1;
+    background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--c) 28%, transparent) 50%, transparent 70%);
+    background-size: 250% 100%; animation: sweep 2.2s ease-in-out infinite; }
+  @keyframes sweep { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+
+  /* 4 Goal — border light orbiting the row */
+  .goal { --c: #3b82f6; border-color: transparent;
+    background: linear-gradient(var(--card), var(--card)) padding-box,
+                conic-gradient(from var(--a), transparent 0 70%, var(--c) 85%, transparent 100%) border-box;
+    animation: orbit 2.6s linear infinite; }
+  @property --a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+  @keyframes orbit { to { --a: 360deg; } }
+
+  /* 5 Waiting — slow breathing */
+  .waiting { --c: #94a3b8; animation: breathe 4s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .55; } }
+
+  /* 6 Approval — amber ring pulsing outward */
+  .approval { --c: #f59e0b; animation: ring 1.6s ease-out infinite; }
+  @keyframes ring { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--c) 55%, transparent); }
+                    100% { box-shadow: 0 0 0 8px transparent; } }
+
+  /* 7 Input — blinking caret bar on the left, like a text cursor */
+  .input { --c: #6366f1; }
+  .input::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px;
+    background: var(--c); animation: caret 1s steps(1) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+
+  /* 8 Needs you — short wiggle every 4 s */
+  .action { --c: #ec4899; animation: wiggle 4s ease-in-out infinite; }
+  @keyframes wiggle { 0%, 86%, 100% { transform: none; } 88% { transform: translateX(-3px) rotate(-.6deg); }
+                      91% { transform: translateX(3px) rotate(.6deg); } 94% { transform: translateX(-2px); } 97% { transform: translateX(1px); } }
+
+  /* 9 Request — ripple from the status dot */
+  .request { --c: #14b8a6; }
+  .request .dot { position: relative; }
+  .request .dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--c);
+    animation: ripple 1.8s ease-out infinite; }
+  @keyframes ripple { from { transform: scale(1); opacity: .9; } to { transform: scale(3.2); opacity: 0; } }
+
+  /* 10 Limited — static amber hatching, slowly fading in and out */
+  .limited { --c: #f59e0b; }
+  .limited::before { content: ""; position: absolute; inset: 0; z-index: -1;
+    background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--c) 16%, transparent) 0 6px, transparent 6px 14px);
+    animation: breathe 5s ease-in-out infinite; }
+
+  /* 11 Failed — one-off shake + red flash, then a steady red edge */
+  .failed { --c: #ef4444; box-shadow: inset 3px 0 0 var(--c); }
+  .failed.play { animation: shake .5s ease-in-out, flash 1.2s ease-out; }
+  @keyframes shake { 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+  @keyframes flash { 0% { background: color-mix(in oklab, var(--c) 45%, var(--card)); } 100% { background: var(--card); } }
+
+  /* 12 Woke — one-off sunrise glow from the bottom */
+  .woke { --c: #38bdf8; }
+  .woke.play::before { content: ""; position: absolute; inset: 0; z-index: -1;
+    background: radial-gradient(120% 140% at 50% 130%, color-mix(in oklab, var(--c) 55%, transparent), transparent 60%);
+    animation: sunrise 1.6s ease-out both; }
+  @keyframes sunrise { from { transform: translateY(60%); opacity: 0; } 40% { opacity: 1; } to { transform: none; opacity: 0; } }
+
+  /* 13 Done — one-off green sweep + status pop, then a steady green dot */
+  .done { --c: #22c55e; }
+  .done.play::before { content: ""; position: absolute; inset: 0; z-index: -1;
+    background: linear-gradient(90deg, color-mix(in oklab, var(--c) 40%, transparent), transparent);
+    animation: fill 1s ease-out both; transform-origin: left; }
+  .done.play .status { animation: pop .5s .6s cubic-bezier(.3, 1.8, .5, 1) both; }
+  @keyframes fill { from { transform: scaleX(0); opacity: 1; } 70% { transform: scaleX(1); opacity: 1; } to { opacity: 0; } }
+  @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  /* =================== placements =================== */
+
+  /* Pinned — one-off pin drop when pinned */
+  .pinned { --c: #a78bfa; }
+  .pinned.play .pin { animation: drop .6s cubic-bezier(.3, 1.6, .5, 1) both; }
+  .pin { display: inline-block; }
+  @keyframes drop { from { transform: translateY(-14px) rotate(-30deg); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  /* Snoozed — dims and drifts a "z" upward */
+  .snoozed { --c: #94a3b8; opacity: .65; }
+  .snoozed .z { position: absolute; right: 54px; top: 4px; font-size: 10px; font-weight: 700; color: var(--c);
+    animation: zzz 2.4s ease-out infinite; }
+  @keyframes zzz { from { transform: translate(0, 10px); opacity: 0; } 30% { opacity: 1; } to { transform: translate(8px, -6px); opacity: 0; } }
+
+  /* Settled — one-off fold away when settled */
+  .settled { --c: #94a3b8; }
+  .settled.play { animation: settle 1s ease-in both; }
+  @keyframes settle { 60% { opacity: .5; transform: scale(.98); } to { opacity: .35; transform: translateY(4px) scale(.96); filter: grayscale(1); } }
+
+  /* Working shelf — moving into it slides the row in */
+  .shelf { --c: #3b82f6; }
+  .shelf.play { animation: slidein .5s cubic-bezier(.2, .9, .3, 1.2) both; }
+  @keyframes slidein { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  /* =================== other states =================== */
+
+  /* Title regenerating — skeleton shimmer over the title text */
+  .regen .title { opacity: .7; }
+  .regen .title::after { content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent 20%, color-mix(in oklab, var(--card) 85%, #fff) 50%, transparent 80%) 0 0 / 200% 100%;
+    opacity: .55; animation: shimmer 1.4s linear infinite; }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .row, .row *, .row::before, .row::after, .row *::after { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<h1>Thread animations — one per kind</h1>
+<p class="lede">Each row is a sidebar thread in that state. Loops run while the state lasts; one-offs play once when the thread enters it (use Replay). With “reduce motion” turned on in the OS, everything stays still.</p>
+
+<div id="out"></div>
+
+<script>
+  const SECTIONS = [
+    ["Statuses", [
+      ["connecting", "Connecting", "Loop", "Dashed edge that pulses; row desaturated. Reconnecting looks the same."],
+      ["offline", "Offline", "Still", "Dashed, grey, faded. No motion: nothing is happening."],
+      ["preparing", "Setting up", "Loop", "Striped bar crawling along the bottom, like an install bar."],
+      ["working", "Working", "Loop", "Soft band of light sweeping across the row."],
+      ["goal", "Goal", "Loop", "A light orbiting the row's border: working toward something."],
+      ["waiting", "Waiting", "Loop", "Slow breathing (4 s): paused, not stuck."],
+      ["approval", "Approval", "Loop", "Amber ring pulsing outward: asks for your OK."],
+      ["input", "Input", "Loop", "Blinking caret on the left edge: it's your turn to type."],
+      ["action", "Needs you", "Loop", "A short wiggle every 4 s: do something outside the thread."],
+      ["request", "Request", "Loop", "Ripple from the status dot: a guest knocked."],
+      ["limited", "Limited", "Loop", "Amber hatching fading in and out: blocked by a usage limit."],
+      ["failed", "Failed", "Once", "Shake + red flash when it fails, then a steady red edge."],
+      ["woke", "Woke", "Once", "Light rising from the bottom when it wakes from snooze."],
+      ["done", "Done", "Once", "Green sweep left to right, then the label pops in."],
+    ]],
+    ["Placements", [
+      ["pinned", "Pinned", "Once", "The pin drops in when you pin the thread.", "📌 "],
+      ["shelf", "Working", "Once", "Slides into the Working shelf when a run starts."],
+      ["snoozed", "Snoozed", "Loop", "Dimmed, with a small “z” drifting up."],
+      ["settled", "Settled", "Once", "Shrinks and fades to grey when you settle it."],
+    ]],
+    ["Other", [
+      ["regen", "Renaming", "Loop", "Skeleton shimmer over the title while T3 regenerates it."],
+    ]],
+  ];
+  const ONCE = new Set(["failed", "woke", "done", "pinned", "shelf", "settled"]);
+  const html = SECTIONS.map(([name, items]) => `
+    <h2>${name}</h2>
+    <div class="grid">${items.map(([cls, label, kind, note, prefix = ""]) => `
+      <div class="item">
+        <div class="row ${cls}${ONCE.has(cls) ? " play" : ""}" data-cls="${cls}">
+          <span class="title">${prefix ? `<span class="pin">${prefix}</span>` : ""}Shadow Compare Local Prod</span>
+          <span class="status"><span class="dot"></span>${label}</span>
+          <span class="meta">airflow-dbt · Karlizen</span>
+          ${cls === "snoozed" ? '<span class="z">z</span>' : ""}
+        </div>
+        <div class="note"><b>${label}</b> · ${kind}. ${note}</div>
+        ${ONCE.has(cls) ? `<button class="replay" data-for="${cls}">Replay</button>` : ""}
+      </div>`).join("")}
+    </div>`).join("");
+  document.getElementById("out").innerHTML = html;
+  document.addEventListener("click", (e) => {
+    const cls = e.target.dataset?.for;
+    if (!cls) return;
+    const row = document.querySelector(`.row[data-cls="${cls}"]`);
+    row.classList.remove("play"); void row.offsetWidth; row.classList.add("play");
+  });
+</script>
+</body>
+</html>

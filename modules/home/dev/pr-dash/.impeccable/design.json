@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-22T00:00:00Z",
+  "title": "Design System: pr-dash",
+  "extensions": {
+    "colorMeta": {
+      "pink": { "role": "primary", "displayName": "Glow Pink", "canonical": "#ff5fd2", "tonalRamp": ["#b9489c", "#ff5fd2"] },
+      "violet": { "role": "secondary", "displayName": "Charm Violet", "canonical": "#9d7cff", "tonalRamp": ["#745cbc", "#9d7cff"] },
+      "mint": { "role": "tertiary", "displayName": "Pass Mint", "canonical": "#5fe3b0", "tonalRamp": ["#49a484", "#5fe3b0"] },
+      "coral": { "role": "tertiary", "displayName": "Fail Coral", "canonical": "#ff6b81", "tonalRamp": ["#b95064", "#ff6b81"] },
+      "amber": { "role": "tertiary", "displayName": "Running Amber", "canonical": "#ffcf5c", "tonalRamp": ["#b9964a", "#ffcf5c"] },
+      "ground": { "role": "neutral", "displayName": "Violet Night", "canonical": "#16121f", "tonalRamp": ["#16121f", "#231c33", "#2a2140", "#3a3350", "#6e6585", "#a49dbb", "#e8e3f5"] }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "Bold: tabs, headers, selected row, chips, key letters." },
+      "body": { "displayName": "Body", "purpose": "PR titles, markdown, check names." },
+      "meta": { "displayName": "Meta", "purpose": "Italic dim author/age line." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "frame", "value": "80ms", "purpose": "Single ticker, armed only while fetching, merging or fading." },
+      { "name": "row-fade", "value": "15 frames (~1.2s), #4d2357 -> #16121f", "purpose": "Rows that changed at a refresh." },
+      { "name": "spinner", "value": "braille, 1 step per frame", "purpose": "Fetch and the merging step." }
+    ],
+    "breakpoints": [
+      { "name": "narrow", "value": "< 110 cols: rail hidden, table title becomes ‹ Section N ›" }
+    ]
+  },
+  "components": [
+    { "name": "Panel (focused)", "kind": "card", "refersTo": "panel-focused-tab", "description": "Rounded frame, violet border, violet filled title tab.",
+      "html": "<div class=\"ds-panel ds-on\"><span class=\"ds-tab\">Pull requests</span><div>#299 pr-dash: add PR dashboard</div></div>",
+      "css": ".ds-panel{font-family:monospace;background:#16121f;color:#e8e3f5;border:1px solid #3a3350;border-radius:6px;padding:8px 10px;position:relative}.ds-panel .ds-tab{position:absolute;top:-0.7em;left:10px;padding:0 4px;background:#16121f;color:#a49dbb;font-weight:700}.ds-panel.ds-on{border-color:#9d7cff}.ds-panel.ds-on .ds-tab{background:#9d7cff;color:#16121f}" },
+    { "name": "Status chips", "kind": "chip", "refersTo": "chip-fail", "description": "Ground text on a filled status colour.",
+      "html": "<span class=\"ds-chip ds-fail\"> failing </span> <span class=\"ds-chip ds-warn\"> 2/3 </span>",
+      "css": ".ds-chip{font-family:monospace;font-weight:700;color:#16121f;white-space:pre}.ds-fail{background:#ff6b81}.ds-warn{background:#ffcf5c}" },
+    { "name": "Table row (cursor)", "kind": "custom", "refersTo": "row-cursor", "description": "Cursor row on Cursor Plum with pink bar.",
+      "html": "<div class=\"ds-row\"><b class=\"ds-cur\">▌</b><span class=\"ds-mk\"> ● </span> <b class=\"ds-num\">#299</b> <b>├ * flake: nixpkgs</b> <b class=\"ds-ok\">✓</b> <span class=\"ds-dim\">+12 −3</span> <span class=\"ds-dim\">2h</span></div>",
+      "css": ".ds-row{font-family:monospace;background:#2a2140;color:#e8e3f5;white-space:pre}.ds-cur,.ds-num{color:#ff5fd2}.ds-mk{color:#ffcf5c}.ds-ok{color:#5fe3b0}.ds-dim{color:#6e6585}" },
+    { "name": "Merge bar", "kind": "custom", "refersTo": "merge-bar", "description": "One row on Bar Plum, marked chip and the M action.",
+      "html": "<div class=\"ds-bar\"> <span class=\"ds-chip ds-warn\"> 3 marked </span> → <b class=\"ds-k\">M</b> squash-merge 3 in order</div>",
+      "css": ".ds-bar{font-family:monospace;background:#231c33;color:#6e6585;white-space:pre}.ds-bar .ds-k{color:#ff5fd2}.ds-chip{font-weight:700;color:#16121f}.ds-warn{background:#ffcf5c}" },
+    { "name": "Confirm dialog", "kind": "custom", "refersTo": "dialog-confirm", "description": "Pink frame over a flattened scrim; pink y chip.",
+      "html": "<div class=\"ds-dlg\"><span class=\"ds-tab\">Squash-merge 2 PRs into o/r</span><div class=\"ds-sub\">Lands, in this order:</div><div> <span class=\"ds-dim\"> 1.</span> <b class=\"ds-pn\">#260</b> nixpkgs bump</div><div><span class=\"ds-go\"> y  squash-merge 2 PRs </span> <span class=\"ds-dim\">·</span> <b class=\"ds-k\">n</b> <span class=\"ds-dim\">cancel</span></div></div>",
+      "css": ".ds-dlg{font-family:monospace;background:#16121f;color:#e8e3f5;border:1px solid #ff5fd2;border-radius:6px;padding:10px;position:relative;white-space:pre}.ds-dlg .ds-tab{position:absolute;top:-0.7em;left:10px;background:#ff5fd2;color:#16121f;font-weight:700;padding:0 4px}.ds-sub{color:#a49dbb}.ds-dim{color:#6e6585}.ds-pn{color:#b9489c}.ds-k{color:#ff5fd2}.ds-go{background:#ff5fd2;color:#16121f;font-weight:700}" }
+  ],
+  "narrative": {
+    "northStar": "Charm Glow",
+    "overview": "A violet-black terminal lit by two neon voices, pink and violet, with three status colours (mint, coral, amber) that only ever mean pass, fail and running/marked. Panels are rounded Charm boxes; the focused one glows violet and the rest sink into a dark border.",
+    "keyCharacteristics": ["One painted ground, never the terminal default.", "Focus is colour: violet border plus violet filled tab.", "State is a 1-cell glyph or a filled chip.", "Motion only reports change."],
+    "rules": [
+      { "name": "The Status Means Status Rule", "body": "Mint, coral and amber are never decorative.", "section": "colors" },
+      { "name": "The One Palette File Rule", "body": "Colours are declared once in theme.go.", "section": "colors" },
+      { "name": "The Dim Twin Rule", "body": "Preview, rail counts and the idle bar use the -dim twin.", "section": "colors" },
+      { "name": "The One Cell Rule", "body": "Every glyph is exactly one cell; emoji are mapped in model.Glyph.", "section": "typography" },
+      { "name": "The Flat Scrim Rule", "body": "A modal never sits on live colour.", "section": "elevation" },
+      { "name": "The No Glide Rule", "body": "The cursor jumps; motion never delays the next keystroke.", "section": "motion" }
+    ],
+    "dos": ["Do paint every cell to the terminal width on the ground colour.", "Do take colours only from theme.go and pick status colour by meaning.", "Do keep focus visible as the violet frame plus filled violet tab.", "Do spell out risk in the dialog.", "Do keep every glyph one cell.", "Do cache glamour output."],
+    "donts": ["Don't leave the terminal default background or use grey ANSI 16 colours; that is gh-dash.", "Don't show raw emoji, raw URLs or footnote link lists.", "Don't add cursor glide, spring easing or decorative animation.", "Don't add a second accent colour or use mint/coral/amber decoratively.", "Don't draw a modal over unflattened colour.", "Don't add hover effects."]
+  }
+}
