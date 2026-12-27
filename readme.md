@@ -132,7 +132,7 @@ nixos/
 
 modules/
   home/                    Home Manager modules (dev, gaming, network, …)
-    dev/                   claude-code, cursor, dbhub, agent-sources, dmux
+    dev/                   claude-code, cursor, dbhub, agent-sources, dmux, integrator
   nixos/                   NixOS modules (KDE suite, …)
   dual/                    works under both evaluators: fish.nix, ns/
 
@@ -768,6 +768,12 @@ version bump: one teaches it to bootstrap panes under fish (it types
 POSIX `sh` syntax that fish rejects outright, so agents never launch),
 and one makes its `client-resized` hook non-blocking (the blocking
 version wedges the entire tmux server when you drag a window edge).
+
+**`integrator`** is a live local page over the T3 Code agents working on
+a repo: who does what in which worktree, and who is waiting for you. Say
+"start the integrator" in a thread (skill `sestu-integrator`), or run
+`integrator start` in the repo. It only watches for now; see
+[`docs/spec-integrator.md`](docs/spec-integrator.md).
 
 **`sesh`** is the session picker behind `ctrl-g` and `prefix+S`, over
 live tmux sessions, configured entries and zoxide's frecent
