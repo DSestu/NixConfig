@@ -36,6 +36,17 @@ type Snapshot struct {
 	Overlaps     []git.Overlap `json:"overlaps"`
 	PredictError string        `json:"predictError"`
 	Plan         Plan          `json:"plan"`
+
+	Controls Controls        `json:"controls"`
+	Runs     map[string]Run  `json:"runs"`  // by topic id
+	Links    map[string]Link `json:"links"` // by topic id
+	Settings Settings        `json:"settings"`
+}
+
+// Link says, from Git, which members are in the integration branch and which have taken it in.
+type Link struct {
+	Merged []string `json:"merged"`
+	Synced []string `json:"synced"`
 }
 
 // Agent is one thread, or one worktree without a thread.

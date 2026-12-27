@@ -28,6 +28,12 @@ func guard(port int, net tailnet, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch {
 		case req.Host == fmt.Sprintf("127.0.0.1:%d", port), req.Host == fmt.Sprintf("localhost:%d", port):
+			// The visitor writes the Host header, so a remote one can claim to be local.
+			// `tailscale serve` marks what it forwards.
+			if req.Header.Get("X-Forwarded-For") != "" || req.Header.Get("Tailscale-User-Login") != "" {
+				http.Error(w, "forbidden host", http.StatusForbidden)
+				return
+			}
 		case net.host != "" && strings.EqualFold(req.Host, net.host):
 			if login := req.Header.Get("Tailscale-User-Login"); net.login == "" || !strings.EqualFold(login, net.login) {
 				http.Error(w, "only the owner of this machine can open this page", http.StatusForbidden)

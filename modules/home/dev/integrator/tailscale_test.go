@@ -19,10 +19,14 @@ func TestGuardTailnet(t *testing.T) {
 		{"box.tail.test", "me@example.test", 403},
 		{"evil.test:4780", "me@example.test", 403},
 		{"127.0.0.1:4780", "", 200},
+		{"127.0.0.1:4780", "colleague@example.test", 403},
+		{"127.0.0.1:4780", "forwarded", 403}, // Funnel, claiming to be local
 	} {
 		req := httptest.NewRequest("GET", "/api/state", nil)
 		req.Host = c.host
-		if c.login != "" {
+		if c.login == "forwarded" {
+			req.Header.Set("X-Forwarded-For", "100.1.1.1")
+		} else if c.login != "" {
 			req.Header.Set("Tailscale-User-Login", c.login)
 		}
 		rec := httptest.NewRecorder()

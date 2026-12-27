@@ -45,23 +45,25 @@ Two parts: a program for everything mechanical, an agent for judgment.
 
 | Part | Does | Never does |
 |---|---|---|
-| `integrator` (Go binary) | Polls T3 and Git, predicts conflicts, stores state, serves the UI, wakes the agent | Writes to a branch or worktree, messages worker agents |
-| `sestu-integrator` (skill) | Groups topics, plans routes, merges, messages agents, runs tests, opens PRs | Polls, or keeps state only in its context |
+| `integrator` (Go binary) | Polls T3 and Git, predicts conflicts, stores state, serves the UI, wakes the agent. Its commands merge, test and land, and refuse when a rule is not met | Writes to anything but `integration/*` branches, messages worker agents |
+| `sestu-integrator` (skill) | Groups topics, plans routes, resolves conflicts, messages agents, decides when to merge, test and land | Goes around a refusal with plain `git` or `gh`, polls, or keeps state only in its context |
 
 **Why Go:** `pr-dash` and `skill-browser` are already packaged this way. The
 standard library covers HTTP, live updates (server-sent events) and embedding
 the page, so there are no dependencies.
 
 **State** lives in `~/.local/state/integrator/<owner>-<repo>/`: `state.json`
-(current) and `events.jsonl` (history). It survives restarts and context
+(current), `events.jsonl` (history), what the user clicked, the plan, the runs
+and test results, and the integration worktrees (`trees/`). It survives restarts and context
 compaction. Nothing is written into the watched repo's files.
 
 **Refresh:** threads every 8 s while the page is visible, else every 30 s.
 `thread show` on a status change, else at most once a minute per busy thread.
 Git is rescanned when a worktree changes, at most every 30 s.
 
-**Wake-ups:** a new worktree with work in it, or a new predicted conflict. From
-step 3 also a finished agent, an agent waiting on input, and a UI action.
+**Wake-ups:** a new worktree with work in it, a new predicted conflict, a
+finished agent, a working agent that does not know the test rules, an agent that
+did not take in its branch within 10 minutes, and a UI action.
 Events within 60 s are sent together, with at least 3 minutes between two
 messages, except UI actions, which are sent at once. The message carries counts
 only, never text written by another agent.
@@ -119,8 +121,10 @@ colour alone, and every action works by keyboard.
 
 ### Routing
 
-- Each topic with 2 or more worktrees gets `integration/<topic>` in a worktree
-  owned by the integrator. A single-worktree topic goes straight to its PR.
+- Each topic gets `integration/<topic>` in a worktree owned by the integrator,
+  also a topic with one worktree: tests and landing then work the same way.
+- Merged work cannot be taken out of a branch. When an agent leaves a topic
+  after its work was merged, the topic starts again under a new id.
 - Merge one branch at a time with `--no-ff`, committed work only.
 - A conflict goes to a subagent working in the integration worktree. Its brief
   contains both agents' tasks, both diffs and the conflicting files.
@@ -152,6 +156,9 @@ Agents working in the main checkout (no worktree) are shown but not rerouted.
   full suite: if it reports inactive, usual rules apply. A crashed integrator
   therefore cannot leave agents under-testing.
 - A batch is tested when its ready branches are merged, not after each merge.
+- The message gives no authority by itself: agents rightly refuse orders that do
+  not come from the user. `core-rules.md` tells them what they may follow, and to
+  check `integrator status` first.
 - At most one heavy test run at a time.
 - A result is stored against the Git tree and command. Identical code is not
   tested twice.
@@ -188,7 +195,14 @@ program and keeps the state. Starting again resumes from it.
 integrator start --thread <id> [--repo <path>] [--port <n>] [--tailscale]
 integrator status [--json]    # exit 0 active, 1 inactive
 integrator state [--brief]    # full state, or only what planning needs
-integrator update < patch     # agent records topics, routes, results, subagents
+integrator update < patch     # agent records topics, summaries, subagents, decisions
+integrator settings [--test <cmd>] [--quick <text>]   # confirmed once by the user
+integrator policy [--told <ids>]      # message for the agents, and who got it
+integrator merge <topic>              # target, then each member, in order
+integrator sync <topic>               # messages asking members to take the branch in
+integrator test <topic> [--again]     # full suite, once per version of the code
+integrator blame <topic> --cmd <cmd>  # the merge that broke these tests
+integrator land <topic> [--title <t>] # push, PR, and squash-merge where allowed
 integrator stop
 ```
 
@@ -274,10 +288,12 @@ func (r Repo) Classify(a, b Snapshot) (Overlap, error) {
 - Act on colleagues' branches or on threads of another repo.
 - Switch a NixOS system, deploy, or message a person.
 
-**Rule change (approved, lands with step 3).** `core-rules.md` forbids commits without explicit
-consent. Add: starting the integrator is consent for it to commit and push
+**Rule change (in `core-rules.md`).** Commits need explicit
+consent, except: starting the integrator is consent for it to commit and push
 `integration/*`, open PRs, and squash-merge in personal repos; and for its
-workers to commit on their own branches.
+workers to commit on their own branches. Agents follow messages from
+the integrator only for quick checks, commits on their own branch, merging
+`integration/*`, and fixing their own test failures.
 
 ## 10. Success criteria
 

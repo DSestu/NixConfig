@@ -20,6 +20,7 @@ type Plan struct {
 	Topics    []Topic            `json:"topics"`
 	Summaries map[string]Summary `json:"summaries"` // by agent id
 	Subagents []Subagent         `json:"subagents"`
+	Decisions []Decision         `json:"decisions"`
 	UpdatedAt *time.Time         `json:"updatedAt"` // null until the first plan
 }
 
@@ -32,6 +33,14 @@ type Topic struct {
 	Target  string   `json:"target"`
 	After   string   `json:"after"` // topic that has to land first, or ""
 	Why     string   `json:"why"`
+}
+
+// Decision is a question only the user can answer, shown with one button per option.
+type Decision struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Detail  string   `json:"detail"`
+	Options []string `json:"options"`
 }
 
 // Summary says in one line what an agent is building and how far it is.
@@ -50,26 +59,29 @@ type Subagent struct {
 
 // EmptyPlan is a plan before the agent wrote one.
 func EmptyPlan() Plan {
-	return Plan{Topics: []Topic{}, Summaries: map[string]Summary{}, Subagents: []Subagent{}}
+	return Plan{Topics: []Topic{}, Summaries: map[string]Summary{}, Subagents: []Subagent{}, Decisions: []Decision{}}
 }
 
 type patch struct {
 	Topics    *[]Topic           `json:"topics"`
 	Summaries map[string]*string `json:"summaries"`
 	Subagents *[]Subagent        `json:"subagents"`
+	Decisions *[]Decision        `json:"decisions"`
+	Done      []string           `json:"done"` // ids of handled requests
 }
 
-// Apply changes p by a JSON patch: topics and subagents replace the whole list, summaries
-// merge by agent and null removes one. Errors are worded for the agent that wrote the patch.
-func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, error) {
+// Apply changes p by a JSON patch: topics, subagents and decisions replace the whole list, summaries
+// merge by agent and null removes one. It returns the ids of the requests the agent handled.
+// Errors are worded for the agent that wrote the patch.
+func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, []string, error) {
 	var c patch
 	dec := json.NewDecoder(in)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
-		return p, fmt.Errorf("patch: %w", err)
+		return p, nil, fmt.Errorf("patch: %w", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return p, errors.New("patch: more than one JSON value")
+		return p, nil, errors.New("patch: more than one JSON value")
 	}
 	known := map[string]bool{}
 	for _, a := range s.Agents {
@@ -77,20 +89,41 @@ func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, error) {
 	}
 	// Bring back a decoded null list as an empty one.
 	if c.Topics != nil {
+		old := p.Topics
 		p.Topics = append([]Topic{}, *c.Topics...)
-		if err := checkTopics(p.Topics, known); err != nil {
-			return p, err
+		if err := errors.Join(checkHolds(old, p.Topics, s.Controls, known), checkTopics(p.Topics, known), checkPins(p.Topics, s.Controls.Pins)); err != nil {
+			return p, nil, err
 		}
 	}
 	if c.Subagents != nil {
 		p.Subagents = append([]Subagent{}, *c.Subagents...)
 		for _, a := range p.Subagents {
 			if a.ID == "" || !known[a.ParentID] {
-				return p, fmt.Errorf("subagent %q: needs an id and the id of a listed agent as parentId", a.ID)
+				return p, nil, fmt.Errorf("subagent %q: needs an id and the id of a listed agent as parentId", a.ID)
 			}
 			if err := short("subagent "+a.ID, a.Title, a.Status); err != nil {
-				return p, err
+				return p, nil, err
 			}
+		}
+	}
+	if c.Decisions != nil {
+		p.Decisions = append([]Decision{}, *c.Decisions...)
+		for _, d := range p.Decisions {
+			if !slug.MatchString(d.ID) || d.Title == "" || len(d.Options) < 2 || len(d.Options) > 4 {
+				return p, nil, fmt.Errorf("decision %q: needs a lowercase-dashed id, a title and 2 to 4 options", d.ID)
+			}
+			if err := short("decision "+d.ID, append([]string{d.Title, d.Detail}, d.Options...)...); err != nil {
+				return p, nil, err
+			}
+		}
+	}
+	open := map[string]bool{}
+	for _, r := range s.Controls.Requests {
+		open[r.ID] = true
+	}
+	for _, id := range c.Done {
+		if !open[id] {
+			return p, nil, fmt.Errorf("no open request %q", id)
 		}
 	}
 	summaries := map[string]Summary{}
@@ -105,16 +138,16 @@ func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, error) {
 			continue
 		}
 		if !known[id] {
-			return p, fmt.Errorf("summary for unknown agent %q", id)
+			return p, nil, fmt.Errorf("summary for unknown agent %q", id)
 		}
 		if err := short("summary of "+id, *text); err != nil {
-			return p, err
+			return p, nil, err
 		}
 		summaries[id] = Summary{*text, now}
 	}
 	p.Summaries = summaries
 	p.UpdatedAt = &now
-	return p, nil
+	return p, c.Done, nil
 }
 
 var slug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
@@ -132,8 +165,10 @@ func checkTopics(topics []Topic, known map[string]bool) error {
 		if t.Title == "" || t.Target == "" || len(t.Members) == 0 {
 			return fmt.Errorf("topic %q: title, target and members are required", t.ID)
 		}
-		if len(t.Members) > 1 && t.Branch == "" {
-			return fmt.Errorf("topic %q: several members need an integration branch", t.ID)
+		if t.Branch == "" {
+			topics[i].Branch = "integration/" + t.ID
+		} else if !strings.HasPrefix(t.Branch, "integration/") {
+			return fmt.Errorf("topic %q: the branch must start with integration/", t.ID)
 		}
 		if err := short("topic "+t.ID, t.Title, t.Branch, t.Target, t.Why); err != nil {
 			return err
@@ -157,6 +192,44 @@ func checkTopics(topics []Topic, known map[string]bool) error {
 			}
 			if steps++; steps > len(after) {
 				return fmt.Errorf("topic %q waits for itself", id)
+			}
+		}
+	}
+	return nil
+}
+
+// checkHolds keeps a held topic in the plan, so its work cannot land under another name.
+func checkHolds(old, topics []Topic, c Controls, known map[string]bool) error {
+	for _, t := range old {
+		if !c.Holds[t.ID] {
+			continue
+		}
+		i := slices.IndexFunc(topics, func(n Topic) bool { return n.ID == t.ID })
+		for _, m := range t.Members {
+			if to, pinned := c.Pins[m]; !known[m] || pinned && to != t.ID {
+				continue // gone, or moved by the user
+			}
+			if i < 0 || !slices.Contains(topics[i].Members, m) {
+				return fmt.Errorf("topic %q is on hold: keep it and agent %q in it until the user releases it", t.ID, m)
+			}
+		}
+		if i >= 0 && topics[i].Target != t.Target {
+			return fmt.Errorf("topic %q is on hold: its target cannot change", t.ID)
+		}
+	}
+	return nil
+}
+
+// checkPins holds the agent to where the user put a worktree.
+func checkPins(topics []Topic, pins map[string]string) error {
+	for _, t := range topics {
+		for _, m := range t.Members {
+			want, pinned := pins[m]
+			if pinned && want == "" && len(t.Members) > 1 {
+				return fmt.Errorf("the user wants agent %q in a topic of its own", m)
+			}
+			if pinned && want != "" && want != t.ID {
+				return fmt.Errorf("the user put agent %q in topic %q", m, want)
 			}
 		}
 	}
@@ -227,5 +300,6 @@ func Brief(s Snapshot) any {
 	return map[string]any{
 		"repo": s.Repo, "root": s.Root, "defaultBranch": s.DefaultBranch, "t3Error": s.T3Error,
 		"agents": agents, "overlaps": s.Overlaps, "plan": s.Plan,
+		"controls": s.Controls, "runs": s.Runs, "links": s.Links, "settings": s.Settings,
 	}
 }

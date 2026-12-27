@@ -221,51 +221,44 @@ edit. CPU with the page open is about 9% of one core (40 s sample).
 - [ ] A cheaper source than `t3 thread list` (0.4 s of CPU per call)
 - [ ] Conflicts with the target branch itself, not only between worktrees
 
-### Step 3: Route (first step that acts)
+### Steps 3 and 4: Route and Land: built 2026-12-27
 
-**Outcome:** the integrator reroutes agents and resolves routine conflicts
-without the user. Spec: §4 Routing, Changing base, Stopping.
+**Outcome:** the integrator merges related work, resolves routine conflicts,
+runs the heavy suite once per batch and lands one PR per topic. Spec: §4.
 
-**Check first**
-- [ ] Does a steered message reach a busy agent reliably, for Claude and for
-      Cursor?
-- [ ] Can a T3 subagent work in the integrator's existing integration worktree?
-      `delegate_task` offers only the parent's checkout or a new one.
+**Checked first**
+- [x] A steered message reaches busy agents, for Claude and for Cursor. Claude
+      sees it inside a tool result and refuses to commit on it, unless the
+      user's rules allow it. Hence the second rule in `core-rules.md`.
+- [x] A native subagent can resolve a conflict in the integration worktree when
+      its brief gives the path.
+- [x] A topic stacked on a squash-merged one is updated without force-push and
+      without false conflicts: take in the target as it was before the squash,
+      then record the squash with `-s ours`. Only when the trees are equal.
 
-**Build**
-- [ ] The approved consent exception in `core-rules.md`
-- [ ] Integration branches and worktrees, one merge at a time
-- [ ] Base-change message, confirmation through Git, reminder after 10 minutes
-- [ ] Conflict subagents and their brief
-- [ ] Page actions, with the per-run token: move, approve or reject a split,
-      pause or resume, hold or release
-- [ ] "Approve splits" switch per topic
-- [ ] Rehearsal repo: 3 agents, 2 topics, 1 planned conflict
+**Built**
+- [x] Guarded commands: `merge`, `sync`, `test`, `blame`, `land`
+- [x] Consent and message rules in `core-rules.md`; `policy` and `settings`
+- [x] Results per Git tree and command; one heavy run at a time per machine
+- [x] Page: decisions, pause and resume, move, hold and release, "ask me before
+      splitting", merge, conflict, test and PR status, with a per-run token
+- [x] Wake-ups for clicks, finished agents, uninformed agents, late syncs
+- [x] Rehearsal in a throwaway repo: real Claude and Cursor agents, 2 topics,
+      1 planned conflict, a slow suite
 
-**Done when:** success criteria 1, 4 (conflict part), 7 and 8 pass in the
-rehearsal repo.
+**Rehearsal results:** the conflict was predicted before any commit and resolved
+by a subagent. The suite ran 3 times for 2 topics (one real failure), never from
+a worker. It also found, and this fixed: an agent committed in the main checkout
+because the message named its path; `blame` was wrong for new tests; an empty
+topic branch was refused.
 
-### Step 4: Land (tests, PRs and merging)
-
-**Outcome:** one tested PR per topic, with the heavy suite run once per batch.
-Spec: §4 Tests, Landing.
-
-**Check first**
-- [ ] Which test and CI commands do the target repos use? Start with Airflow.
-- [ ] How can a topic stacked on a squash-merged one be updated without a
-      force-push and without false conflicts? Prove it in a temporary repo.
-
-**Build**
-- [ ] Test policy message, for running and new agents
-- [ ] Test command discovery, confirmed once by the user
-- [ ] One heavy run at a time, with results stored per Git tree and command
-- [ ] Failed-test rerun to find the responsible branch
-- [ ] One PR per topic; squash-merge in personal repos, stop at the PR elsewhere
-- [ ] Cleanup list for finished branches and worktrees
-- [ ] Page: test and PR status
-
-**Done when:** success criteria 4 and 5 pass in the rehearsal, then on one
-personal repo, then on one work repo.
+**Still open**
+- [ ] A first landing on GitHub: so far only against a fake `gh`. Start with a
+      personal repo, then a work repo.
+- [ ] The integrator agent itself following the whole skill: in the rehearsal
+      its part was played by hand from another thread.
+- [ ] Pause, resume and late-sync reminders with real agents
+- [ ] The test command for Airflow
 
 ### After V1
 

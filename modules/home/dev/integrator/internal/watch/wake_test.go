@@ -1,11 +1,14 @@
 package watch
 
 import (
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DSestu/NixConfig/integrator/internal/git"
+	"github.com/DSestu/NixConfig/integrator/internal/state"
 )
 
 func TestWake(t *testing.T) {
@@ -42,7 +45,7 @@ func TestWake(t *testing.T) {
 	}
 	self["status"], self["settled"], self["waitingForInput"] = "idle", false, false
 	pass(time.Second)
-	if len(f.sent) != 1 || !strings.HasPrefix(f.sent[0], "me: ") || !strings.Contains(f.sent[0], "0 new worktree(s), 1 new conflict(s)") {
+	if len(f.sent) != 1 || !strings.HasPrefix(f.sent[0], "me: ") || !strings.Contains(f.sent[0], "program: 1 new conflict(s). ") {
 		t.Fatalf("sent %v", f.sent)
 	}
 	pass(time.Hour)
@@ -66,6 +69,90 @@ func TestWake(t *testing.T) {
 	pass(gather)
 	if len(f.sent) != 2 {
 		t.Errorf("woken again within the gap: %v", f.sent)
+	}
+}
+
+func TestWakeForAgentsAndClicks(t *testing.T) {
+	f := newFake(1)
+	f.rows = append(f.rows, map[string]any{"threadId": "me", "status": "idle", "updatedAt": "1"})
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := state.EmptyPlan()
+	plan.Topics = []state.Topic{{ID: "one", Title: "One", Members: []string{"0"}, Target: "main"}}
+	must(state.WriteJSON(filepath.Join(dir, "plan.json"), plan))
+	must(state.EditRun(dir, "one", func(r *state.Run) { r.Branch, r.Sync["0"] = "integration/one", f.now }))
+	click := func(id string) {
+		must(state.EditControls(dir, func(c *state.Controls) error {
+			c.Requests = append(c.Requests, state.Request{ID: id, Kind: "pause", Agent: "0"})
+			return nil
+		}))
+	}
+	click("before") // a click from before a restart must not get lost
+	w := f.watcher(t, dir)
+	w.cfg.Thread = "me"
+	told := func(n int, want string) {
+		t.Helper()
+		if len(f.sent) != n || n > 0 && !strings.Contains(f.sent[n-1], want) {
+			t.Fatalf("want %d messages, last with %q: %v", n, want, f.sent)
+		}
+	}
+	w.Tick(ctx)
+	told(1, "1 request(s) from the user")
+
+	f.now = f.now.Add(Interval)
+	click("after")
+	w.Tick(ctx)
+	told(2, "1 request(s)") // at once, inside the gap
+
+	f.now = f.now.Add(late + wakeGap)
+	w.Tick(ctx)
+	f.now = f.now.Add(gather)
+	w.Tick(ctx)
+	told(3, "did not take in")
+
+	f.rows[0]["status"] = "idle"
+	f.now = f.now.Add(wakeGap)
+	w.Tick(ctx)
+	f.now = f.now.Add(gather)
+	w.Tick(ctx)
+	told(4, "1 finished agent(s)")
+	f.rows[0]["status"] = "running"
+	f.now = f.now.Add(wakeGap)
+	w.Tick(ctx)
+	f.now = f.now.Add(gather)
+	w.Tick(ctx)
+	told(5, "1 working agent(s) that do not know the test rules")
+	f.now = f.now.Add(time.Hour)
+	w.Tick(ctx)
+	told(5, "")
+}
+
+func TestLinks(t *testing.T) {
+	f := newFake(1)
+	dir := t.TempDir()
+	plan := state.EmptyPlan()
+	plan.Topics = []state.Topic{{ID: "one", Title: "One", Members: []string{"0"}, Target: "main"}}
+	if err := errors.Join(state.WriteJSON(filepath.Join(dir, "plan.json"), plan),
+		state.EditRun(dir, "one", func(r *state.Run) { r.Branch = "integration/one" })); err != nil {
+		t.Fatal(err)
+	}
+	w := f.watcher(t, dir)
+	w.cfg.Worktrees = nil
+	w.worktrees = []git.Worktree{{Path: "/r"}, {Path: "/w/a", Head: "h"}}
+	w.readThreads(ctx)
+	w.publish(ctx)
+	if l := w.Current().Links["one"]; len(l.Merged)+len(l.Synced) != 0 {
+		t.Errorf("nothing is merged yet: %+v", l)
+	}
+	f.inside, w.worktrees[1].Head = "h2", "h2"
+	w.publish(ctx)
+	if l := w.Current().Links["one"]; len(l.Merged) != 1 || len(l.Synced) != 0 {
+		t.Errorf("merged but not taken in: %+v", l)
 	}
 }
 

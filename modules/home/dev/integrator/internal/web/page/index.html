@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta name="integrator-token" content="{{token}}">
 <title>Integrator</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="app.css">
@@ -19,6 +20,7 @@
   <section id="needs" aria-labelledby="needs-title">
     <h2 id="needs-title">Needs you</h2>
     <p class="empty" hidden>Nothing needs you right now.</p>
+    <ul class="decisions" hidden></ul>
     <ul class="rows"></ul>
   </section>
   <section id="conflicts" aria-labelledby="conflicts-title" hidden>
@@ -31,8 +33,8 @@
     </details>
   </section>
   <section id="routes" aria-labelledby="routes-title" hidden>
-    <h2 id="routes-title">Planned routes</h2>
-    <p class="empty">A plan only: nothing has been merged or moved.</p>
+    <h2 id="routes-title">Routes</h2>
+    <p class="empty">A dashed line is planned. A solid line is merged.</p>
     <div class="topics"></div>
     <p id="unplanned" class="empty" hidden></p>
   </section>
@@ -57,6 +59,7 @@
   </section>
   <div id="loading" aria-hidden="true"><i></i><i></i><i></i></div>
 </main>
+<p id="toast" role="alert" hidden></p>
 <noscript><p>This page needs JavaScript to show live data.</p></noscript>
 </body>
 </html>
