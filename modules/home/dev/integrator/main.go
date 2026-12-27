@@ -26,9 +26,13 @@ import (
 )
 
 const usage = `usage: integrator <command> [--repo path]
-  start [--port n]   watch the repo and serve the page (foreground)
+  start [--port n] [--thread id] [--tailscale]
+                     watch the repo and serve the page (foreground); wake the
+                     integrator thread on news; share the page with your own
+                     Tailscale devices
   status [--json]    exit 0 if active, 1 if not
-  state              print the current snapshot
+  state [--brief]    print the current snapshot, or only what planning needs
+  update < patch     store topics, summaries and subagents (JSON)
   stop               stop the running watcher`
 
 var errInactive = errors.New("not running")
@@ -47,6 +51,8 @@ func main() {
 type runInfo struct {
 	PID       int       `json:"pid"`
 	URL       string    `json:"url"`
+	Tailnet   string    `json:"tailnetUrl"` // "" when not shared
+	Thread    string    `json:"thread"`
 	StartedAt time.Time `json:"startedAt"`
 }
 
@@ -75,13 +81,18 @@ func run(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	path := flags.String("repo", ".", "repository `path`")
 	var port *int
-	var asJSON *bool
+	var asJSON, brief, share *bool
+	var thread *string
 	switch cmd {
 	case "start":
 		port = flags.Int("port", 4780, "port on 127.0.0.1")
+		thread = flags.String("thread", "", "T3 thread `id` of the integrator agent, woken on news")
+		share = flags.Bool("tailscale", false, "also serve to your own devices over Tailscale")
 	case "status":
 		asJSON = flags.Bool("json", false, "print JSON")
-	case "state", "stop":
+	case "state":
+		brief = flags.Bool("brief", false, "only what planning needs")
+	case "update", "stop":
 	default:
 		return errors.New(usage)
 	}
@@ -101,19 +112,21 @@ func run(args []string, out io.Writer) error {
 	}
 	switch cmd {
 	case "start":
-		return start(ctx, r, *port, out)
+		return start(ctx, r, *port, *thread, *share, out)
 	case "status":
 		return status(r, *asJSON, out)
 	case "state":
-		b, err := os.ReadFile(filepath.Join(r.dir, "state.json"))
-		if errors.Is(err, fs.ErrNotExist) {
-			return errors.New("no state yet: run integrator start")
-		}
+		s, err := readState(r.dir)
 		if err != nil {
 			return err
 		}
-		_, err = out.Write(b)
-		return err
+		var v any = s
+		if *brief {
+			v = state.Brief(s)
+		}
+		return json.NewEncoder(out).Encode(v)
+	case "update":
+		return update(r, os.Stdin, out)
 	}
 	return stop(r, out)
 }
@@ -153,6 +166,50 @@ func lock(dir string) (*os.File, error) {
 	return nil, err
 }
 
+func readState(dir string) (state.Snapshot, error) {
+	var s state.Snapshot
+	b, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, errors.New("no state yet: run integrator start, or try again in a few seconds")
+	}
+	if err != nil {
+		return s, err
+	}
+	return s, json.Unmarshal(b, &s)
+}
+
+// update stores the agent's plan and has the watcher show it at once.
+// shortcut: two updates at the same time can lose one, lock when more than one agent plans.
+func update(r repo, in io.Reader, out io.Writer) error {
+	active, err := locked(r.dir)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return errors.New("not running: run integrator start first")
+	}
+	s, err := readState(r.dir)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(r.dir, "plan.json")
+	plan, err := state.ReadPlan(path)
+	if err != nil {
+		return err
+	}
+	if plan, err = plan.Apply(in, s, time.Now()); err != nil {
+		return err
+	}
+	if err := state.WriteJSON(path, plan); err != nil {
+		return err
+	}
+	if info, err := readRun(r.dir); err == nil && info.PID > 1 {
+		_ = syscall.Kill(info.PID, syscall.SIGUSR1) // else it shows at the next refresh
+	}
+	fmt.Fprintf(out, "plan stored: %d topic(s), %d summary(ies), %d subagent(s)\n", len(plan.Topics), len(plan.Summaries), len(plan.Subagents))
+	return nil
+}
+
 func readRun(dir string) (runInfo, error) {
 	var info runInfo
 	b, err := os.ReadFile(filepath.Join(dir, "run.json"))
@@ -162,7 +219,7 @@ func readRun(dir string) (runInfo, error) {
 	return info, json.Unmarshal(b, &info)
 }
 
-func start(ctx context.Context, r repo, port int, out io.Writer) error {
+func start(ctx context.Context, r repo, port int, thread string, share bool, out io.Writer) error {
 	f, err := lock(r.dir)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		info, _ := readRun(r.dir)
@@ -185,8 +242,14 @@ func start(ctx context.Context, r repo, port int, out io.Writer) error {
 	defer ln.Close()
 
 	ref := git.DefaultRef(ctx, r.root)
+	predictor, err := git.NewPredictor(r.root, filepath.Join(r.dir, "predict"))
+	if err != nil {
+		return err
+	}
+	defer predictor.Reset() // it holds copies of uncommitted files
 	w, err := watch.New(watch.Config{
-		Repo: r.name, Root: r.root, DefaultRef: ref, StateDir: r.dir,
+		Repo: r.name, Root: r.root, DefaultRef: ref, StateDir: r.dir, Thread: thread,
+		Predict:   predictor.Predict,
 		T3:        t3.Client{Run: t3.Exec},
 		Worktrees: func(ctx context.Context) ([]git.Worktree, error) { return git.List(ctx, r.root) },
 		Scan:      func(ctx context.Context, wt git.Worktree) git.Worktree { return git.Scan(ctx, wt, ref) },
@@ -200,22 +263,45 @@ func start(ctx context.Context, r repo, port int, out io.Writer) error {
 		return err
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	addr := ln.Addr().(*net.TCPAddr)
+	var remote tailnet
+	if share {
+		// The local page is worth having even when sharing fails.
+		if remote, err = shareOnTailnet(ctx, addr.Port); err != nil {
+			fmt.Fprintln(out, "integrator: not shared over Tailscale:", err)
+		}
+	}
 	url := fmt.Sprintf("http://127.0.0.1:%d", addr.Port)
 	srv := &http.Server{
-		Handler:           localOnly(addr.Port, web.Handler(w)),
+		Handler:           guard(addr.Port, remote, web.Handler(w)),
 		ReadHeaderTimeout: 5 * time.Second,
 		// Ends streaming requests on shutdown, which would otherwise wait for them.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
-	if err := state.WriteJSON(runFile, runInfo{os.Getpid(), url, time.Now()}); err != nil {
+	if err := state.WriteJSON(runFile, runInfo{os.Getpid(), url, remote.url, thread, time.Now()}); err != nil {
 		return err
 	}
 	defer os.Remove(runFile)
 	fmt.Fprintf(out, "integrator: watching %s at %s\n", r.name, url)
+	if remote.url != "" {
+		fmt.Fprintln(out, "integrator: your devices:", remote.url)
+	}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	kicks := make(chan os.Signal, 1)
+	signal.Notify(kicks, syscall.SIGUSR1)
+	defer signal.Stop(kicks)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-kicks:
+				w.Kick()
+			}
+		}
+	}()
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	served := make(chan error, 1)
@@ -237,17 +323,6 @@ func start(ctx context.Context, r repo, port int, out io.Writer) error {
 	return err
 }
 
-// localOnly refuses other host names, so a web page cannot reach the API by DNS rebinding.
-func localOnly(port int, h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Host != fmt.Sprintf("127.0.0.1:%d", port) && req.Host != fmt.Sprintf("localhost:%d", port) {
-			http.Error(w, "forbidden host", http.StatusForbidden)
-			return
-		}
-		h.ServeHTTP(w, req)
-	})
-}
-
 func status(r repo, asJSON bool, out io.Writer) error {
 	active, err := locked(r.dir)
 	if err != nil {
@@ -262,12 +337,13 @@ func status(r repo, asJSON bool, out io.Writer) error {
 		v := map[string]any{"active": active, "repo": r.name}
 		if active {
 			v["url"], v["pid"], v["startedAt"] = info.URL, info.PID, info.StartedAt
+			v["tailnetUrl"], v["thread"] = info.Tailnet, info.Thread
 		}
 		if err := json.NewEncoder(out).Encode(v); err != nil {
 			return err
 		}
 	case active:
-		fmt.Fprintf(out, "active: %s %s\n", r.name, info.URL)
+		fmt.Fprintf(out, "active: %s %s %s\n", r.name, info.URL, info.Tailnet)
 	default:
 		fmt.Fprintf(out, "inactive: %s\n", r.name)
 	}

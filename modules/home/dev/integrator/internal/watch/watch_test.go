@@ -23,6 +23,9 @@ type fake struct {
 	down             error
 	shows, scans     map[string]int
 	running, maxSeen int
+	overlaps         []git.Overlap
+	sent             []string
+	candidates       []git.Worktree
 }
 
 func newFake(n int) *fake {
@@ -38,6 +41,11 @@ func (f *fake) run(_ context.Context, _, _ string, args ...string) ([]byte, erro
 	if f.down != nil {
 		defer f.mu.Unlock()
 		return nil, f.down
+	}
+	if args[1] == "send" {
+		defer f.mu.Unlock()
+		f.sent = append(f.sent, args[2]+": "+args[3])
+		return []byte("{}"), nil
 	}
 	if args[1] == "list" {
 		defer f.mu.Unlock()
@@ -59,6 +67,10 @@ func (f *fake) watcher(t *testing.T, dir string) *Watcher {
 		Repo: "o/r", Root: "/r", StateDir: dir, DefaultRef: "refs/heads/main",
 		T3:  t3.Client{Run: f.run},
 		Now: func() time.Time { return f.now },
+		Predict: func(_ context.Context, w []git.Worktree) ([]git.Overlap, error) {
+			f.candidates = w
+			return f.overlaps, nil
+		},
 		Worktrees: func(context.Context) ([]git.Worktree, error) {
 			return []git.Worktree{{Path: "/r"}, {Path: "/w/a"}, {Path: "/w/bad"}}, nil
 		},

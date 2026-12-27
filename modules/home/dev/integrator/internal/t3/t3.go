@@ -99,6 +99,13 @@ func (c Client) Show(ctx context.Context, id string, messages int) (Detail, erro
 	return decodeShow(out)
 }
 
+// Send posts a message to a thread: a busy one gets it as its next turn. Never send to a
+// thread waiting on a question, which would take the message as the answer.
+func (c Client) Send(ctx context.Context, id, message string) error {
+	_, err := c.Run(ctx, "", "t3", "thread", "send", id, message, "--json")
+	return err
+}
+
 func decodeList(b []byte) ([]Thread, error) {
 	var rows []Thread
 	if err := json.Unmarshal(b, &rows); err != nil {

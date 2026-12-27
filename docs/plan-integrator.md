@@ -191,30 +191,35 @@ Behaviour is defined in the spec; this lists the work, what must be checked
 first, and when each step is done. Each step gets its own detailed plan, written
 when the previous one works. Tick items here as they land.
 
-### Step 2: Predict (still read-only)
+### Step 2: Predict (still read-only): built 2026-12-27
 
 **Outcome:** the page warns about a conflict before the agents finish, and
 shows how the integrator would route the work. Spec: §3, §4 Topics.
 
-**Check first**
-- [ ] Do Claude's built-in subagents appear in the parent's activity, and with
-      enough detail to show?
-- [ ] How long does a snapshot plus `git merge-tree` take per pair, on
-      `/mnt/y` and on the Linux disk? 5 worktrees make 10 pairs.
-- [ ] Does `t3 thread send` from the program wake an idle integrator thread?
+**Checked first**
+- [x] Claude's built-in subagents are threads with a parent. Only the agent's
+      T3 tool lists them, so the agent reports them.
+- [x] A snapshot of this repo takes 0.3 s of CPU on `/mnt/y`, less on the Linux
+      disk, and a comparison about 0.03 s. Both are skipped when nothing changed.
+- [x] `t3 thread send` from a program reaches a thread. On a thread with an open
+      question it would count as the answer, so that case is excluded.
 
-**Build**
-- [ ] Snapshot of uncommitted work through a temporary index
-- [ ] Pair classification: clear, close, conflict
-- [ ] `integrator update` and `start --thread`, so the agent can write state
-- [ ] Wake-ups, grouped over 60 s
-- [ ] Topics and planned routes, decided by the agent
-- [ ] T3 subagents, reported by the agent
-- [ ] Agent-written activity summaries
-- [ ] Page: topics, conflict markers, dashed planned routes
+**Built**
+- [x] Snapshots of uncommitted work, with a copied index and a private object
+      store. Untracked files above 5 MB are left out.
+- [x] Pair classification: clear, close, conflict
+- [x] `integrator update`, `state --brief` and `start --thread`
+- [x] Wake-ups, grouped over 60 s, at least 3 minutes apart
+- [x] Topics, planned routes, summaries and subagents, decided by the agent
+- [x] Page: conflicts, dashed planned routes, summaries, subagents
+- [x] Added on request: `--tailscale`, for the owner's account only
 
-**Done when:** success criteria 2 and 6 pass, and every worktree's index and
-files are proven unchanged.
+**Measured:** a conflict between two uncommitted edits shows 39 s after the
+edit. CPU with the page open is about 9% of one core (40 s sample).
+
+**Still open**
+- [ ] A cheaper source than `t3 thread list` (0.4 s of CPU per call)
+- [ ] Conflicts with the target branch itself, not only between worktrees
 
 ### Step 3: Route (first step that acts)
 

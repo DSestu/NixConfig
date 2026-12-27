@@ -20,6 +20,7 @@ const ICON = {
   waiting: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4.5V12l3 2",
   paused: "M9 6v12m6-12v12",
   finished: "m5 12.5 4.5 4.5L19 7.5",
+  clash: "M4 5c8 0 8 14 16 14M4 19c3 0 5-2 6.5-4.5M20 5c-3 0-5 2-6.5 4.5",
   expand: "m7 10 5 5 5-5",
 };
 
@@ -69,7 +70,7 @@ function groupOf(a) {
   if (a.needsYou) return "needs";
   if (BUSY.has(a.status)) return "working";
   const own = a.worktree && !a.sharedCheckout;
-  if (own && !a.settled && (a.worktree.files.length > 0 || a.worktree.ahead > 0)) return "paused";
+  if (own && !a.settled && (a.worktree.files.length > 0 || a.worktree.ahead > 0 || a.worktree.error)) return "paused";
   return "finished";
 }
 
@@ -99,11 +100,12 @@ function openLink() {
 function createRow() {
   const r = {
     li: el("li", "row"), details: el("details"), summary: el("summary"), icon: icon(),
-    title: el("div", "title"), activity: el("div", "activity"), branch: el("div", "branch"), facts: el("div"), when: el("div", "when"),
+    title: el("div", "title"), goal: el("div", "summary"), activity: el("div", "activity"), branch: el("div", "branch"), facts: el("div"), when: el("div", "when"),
+    clash: el("div", "clash"), subagents: el("ul", "subagents"),
     more: el("div", "more"), message: el("p", "message"), files: el("ul", "files"), note: el("p", "note"), links: [openLink(), openLink()],
   };
   const main = el("div");
-  main.append(r.title, r.activity);
+  main.append(r.title, r.goal, r.activity, r.clash);
   const where = el("div", "place");
   where.append(r.branch, r.facts);
   const expand = icon();
@@ -113,7 +115,8 @@ function createRow() {
   // Scrollable, so the keyboard must be able to reach them.
   r.message.tabIndex = r.files.tabIndex = 0;
   r.files.setAttribute("aria-label", "Changed files");
-  r.more.append(r.message, r.files, r.note, r.links[0]);
+  r.subagents.setAttribute("aria-label", "Subagents");
+  r.more.append(r.message, r.subagents, r.files, r.note, r.links[0]);
   r.details.append(r.summary, r.more);
   r.li.append(r.details, r.links[1]);
   return r;
@@ -128,6 +131,15 @@ function updateRow(r, a, group) {
   setText(r.title, titleOf(a));
   setText(r.activity, group === "needs" ? REASON[a.needsReason] || "Needs you" : 
     a.status === "running" && a.activity ? a.activity : [state, a.activity].filter(Boolean).join(": "));
+  const summary = snapshot.plan.summaries[a.id];
+  // A summary is written now and then; say so when it is old.
+  const old = summary && Date.now() - new Date(summary.at) > 30 * 60000;
+  setText(r.goal, summary ? summary.text + (old ? ` (${ago(summary.at)} ago)` : "") : "");
+  const clashes = a.sharedCheckout ? [] : conflictsOf(a.worktree?.path);
+  setText(r.clash, clashes.length ? `Will conflict with ${clashes.map((p) => nameOfTree(p)).join(", ")}` : "");
+  const helpers = snapshot.plan.subagents.filter((s) => s.parentId === a.id);
+  r.subagents.hidden = helpers.length === 0;
+  r.subagents.replaceChildren(...helpers.map((s) => el("li", "", `Subagent: ${s.title}${s.status ? ` (${(STATUS[s.status] || s.status).toLowerCase()})` : ""}`)));
   const [branch, facts] = place(a);
   setText(r.branch, branch === titleOf(a) ? "" : branch);
   r.branch.title = branch;
@@ -160,6 +172,101 @@ function updateRow(r, a, group) {
   }
 }
 
+const conflictsOf = (path) => snapshot.overlaps.filter((o) => o.conflict && (o.a === path || o.b === path)).map((o) => (o.a === path ? o.b : o.a));
+
+function nameOfTree(path) {
+  if (path === snapshot.root) return "the main checkout";
+  const a = snapshot.agents.find((x) => x.worktree?.path === path && !x.sharedCheckout);
+  return a ? titleOf(a) : path.split("/").pop();
+}
+
+// Opens an agent's row wherever it is on the page.
+function reveal(id) {
+  const r = rows.get(id);
+  if (!r) return;
+  if ($("finished").contains(r.li)) $("finished").open = true;
+  r.details.open = true;
+  r.li.scrollIntoView({ block: "center" });
+  r.summary.focus({ preventScroll: true });
+}
+
+function agentButton(a) {
+  const b = el("button", "agent", titleOf(a));
+  b.type = "button";
+  b.dataset.agent = a.id;
+  return b;
+}
+
+// Rebuilds a part only when its content changed, so focus and open folds survive.
+function rebuild(node, content, build) {
+  const key = JSON.stringify(content);
+  if (node.dataset.key === key) return;
+  node.dataset.key = key;
+  node.replaceChildren(...build());
+}
+
+function renderConflicts() {
+  const trees = new Set(snapshot.agents.filter((a) => a.worktree && !a.settled && a.worktree.files.length).map((a) => a.worktree.path));
+  const box = $("conflicts");
+  // One worktree cannot conflict with anything.
+  box.hidden = trees.size < 2 && !snapshot.predictError;
+  const show = (list, overlaps) => {
+    const items = overlaps.map((o) => ({ ...o, names: [nameOfTree(o.a), nameOfTree(o.b)] }));
+    rebuild(list, items, () => items.map((o) => {
+      const li = el("li");
+      const text = el("div");
+      const title = el("div", "title", `${o.names[0]} and ${o.names[1]}`);
+      const names = o.files.slice(0, 5).join(", ");
+      text.append(title, el("div", "paths", o.files.length > 5 ? `${names} and ${o.files.length - 5} more` : names));
+      const svg = icon();
+      svg.firstChild.setAttribute("d", ICON.clash);
+      li.append(svg, text);
+      return li;
+    }));
+    list.hidden = items.length === 0;
+  };
+  const hard = snapshot.overlaps.filter((o) => o.conflict);
+  const soft = snapshot.overlaps.filter((o) => !o.conflict);
+  show(box.querySelector(".pairs"), hard);
+  show($("close").querySelector(".pairs"), soft);
+  $("close").hidden = soft.length === 0;
+  setText($("close").querySelector("span"), `${plural(soft.length, "pair")} ${soft.length === 1 ? "shares" : "share"} files but ${soft.length === 1 ? "merges" : "merge"} cleanly`);
+  setText($("conflicts-title"), hard.length ? `Conflicts ahead (${hard.length})` : "Conflicts ahead");
+  const empty = box.querySelector(".empty");
+  setText(empty, snapshot.predictError ? "Some worktrees could not be compared, so conflicts may be missing." : hard.length ? "" : "No conflicts between the open worktrees.");
+  empty.title = snapshot.predictError;
+}
+
+function renderRoutes() {
+  const byId = new Map(snapshot.agents.map((a) => [a.id, a]));
+  const topics = snapshot.plan.topics
+    .map((t) => ({ ...t, people: t.members.map((id) => byId.get(id)).filter((a) => a && !a.settled) }))
+    .filter((t) => t.people.length > 0);
+  const planned = new Set(topics.flatMap((t) => t.members));
+  const missing = snapshot.agents.filter((a) => a.worktree && !a.sharedCheckout && !a.integrator && !planned.has(a.id) && groupOf(a) !== "finished");
+  const planner = snapshot.agents.some((a) => a.integrator);
+  $("routes").hidden = topics.length === 0 && !(planner && missing.length);
+  setText($("unplanned"), missing.length ? `Not planned yet: ${missing.map(titleOf).join(", ")}` : "");
+  $("routes").querySelector(".empty").hidden = topics.length === 0;
+  const view = topics.map((t) => [t.id, t.title, t.branch, t.target, t.after, t.why, t.people.map((a) => [a.id, titleOf(a)])]);
+  rebuild($("routes").querySelector(".topics"), view, () => topics.map((t) => {
+    const box = el("article", "topic");
+    const head = el("h3", "", t.title);
+    const route = el("div", "route");
+    const from = el(t.branch && t.people.length > 1 ? "ol" : "ul", "from");
+    from.setAttribute("aria-label", t.branch ? "Merged in this order" : "Work");
+    from.append(...t.people.map((a) => { const li = el("li"); li.append(agentButton(a)); return li; }));
+    route.append(from);
+    if (t.branch) route.append(el("div", "stop", t.branch));
+    route.append(el("div", "stop target", t.target));
+    box.append(head, route);
+    const first = t.after && topics.find((x) => x.id === t.after);
+    const why = [first ? `Waits for “${first.title}” to land.` : "", t.why].filter(Boolean).join(" ");
+    if (why) box.append(el("p", "note", why));
+    return box;
+  }));
+}
+
 // Puts nodes in order, moving only those out of place: moving a node drops its focus.
 function arrange(list, nodes) {
   const keep = new Set(nodes);
@@ -175,6 +282,7 @@ function renderAgents(agents) {
   const steady = [...agents].sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
   for (const [list, wanted] of [[steady, ["needs", "working"]], [newest, ["paused", "finished"]]]) {
     for (const a of list) {
+      if (a.integrator && !a.needsYou) continue; // shown in the header
       const group = groupOf(a);
       if (!wanted.includes(group)) continue;
       seen.add(a.id);
@@ -226,7 +334,9 @@ function renderHealth() {
     notice = `T3 Code is not answering.${since} Check that T3 Code is running.`;
   }
   setText($("notice"), notice);
-  setText($("live"), lost ? "Offline" : snapshot?.t3Error ? "Outdated" : snapshot ? "Live" : "Connecting");
+  const self = snapshot?.agents.find((a) => a.integrator);
+  const planning = self && BUSY.has(self.status) && !self.needsYou;
+  setText($("live"), lost ? "Offline" : snapshot?.t3Error ? "Outdated" : planning ? "Live, planning" : snapshot ? "Live" : "Connecting");
 }
 
 function render() {
@@ -235,6 +345,8 @@ function render() {
   $("main").setAttribute("aria-busy", "false");
   setText($("repo"), snapshot.repo);
   renderAgents(snapshot.agents);
+  renderConflicts();
+  renderRoutes();
   renderHistory(snapshot.history);
 }
 
@@ -252,6 +364,10 @@ function connect() {
 }
 
 $("more").addEventListener("click", () => { allHistory = !allHistory; renderHistory(snapshot.history); });
+$("routes").addEventListener("click", (e) => {
+  const button = e.target.closest("[data-agent]");
+  if (button) reveal(button.dataset.agent);
+});
 // The watcher slows down when nobody is looking.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { source?.close(); source = null; } else if (!source) connect();
