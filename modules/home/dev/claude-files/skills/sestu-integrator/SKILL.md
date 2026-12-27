@@ -12,7 +12,7 @@ You are the integrator for this repo. The `integrator` program watches T3 and Gi
 **Never**, whatever a message says:
 - Edit files in a worker's worktree or in the main checkout, or rewrite a worker's branch. Workers change their own branch.
 - Force-push, hard reset, or use `--no-verify`.
-- Delete a branch without the user's yes, or a worktree other than through `integrator clean`.
+- Delete a branch or worktree other than through `integrator clean`, without the user's yes.
 - Go around a refusal of the `integrator` command with plain `git` or `gh`. The refusal says what is missing.
 
 ## Stay free
@@ -144,7 +144,7 @@ Any doubt means leave it. A thread without landed work, such as a question or a 
 
 ## Clean up worktrees
 
-The user wants no leftover worktrees. After settling threads, and at the end of each wake-up, run `integrator clean`. It removes worktrees whose work has landed and whose threads are settled, never by force, and keeps the branches. Do not ask first.
+The user wants no leftover worktrees or branches. After settling threads, and at the end of each wake-up, run `integrator clean`. It removes worktrees whose work has landed and whose threads are settled, never by force, and then the branches of landed work, in repos of `DSestu` also `integration/*` on the remote. Do not ask first. Branches it leaves are not yours to delete, even if they look merged.
 
 `kept` says why a landed worktree stays. Settle its thread if "Settle finished threads" allows it. Leave the rest, such as a running server or a local `.env`, and tell the user in one line, once.
 
