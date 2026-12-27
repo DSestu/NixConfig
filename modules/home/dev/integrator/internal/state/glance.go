@@ -2,19 +2,23 @@ package state
 
 import (
 	"slices"
+	"strings"
+	"time"
 )
 
 // Glance is what the integrator does now, what comes next and what is stuck. It is worked out
 // from recorded facts. It holds kinds, ids and start times; the page makes the sentences.
 type Glance struct {
-	Now     Now     `json:"now"`
-	Next    *Next   `json:"next"`
-	Blocked []Block `json:"blocked"` // one per topic, those waiting for the user first
+	Now     Now      `json:"now"`
+	Next    *Next    `json:"next"`
+	Also    []Doing  `json:"also"`    // other commands that run beside Now.Doing
+	Blocked []Block  `json:"blocked"` // one per topic, those waiting for the user first
+	Ready   []string `json:"ready"`   // agents whose finished work waits to land
 }
 
 // Now is the integrator's current state.
 type Now struct {
-	Kind   string         `json:"kind"`   // stopped, you, command, thinking, soon or idle
+	Kind   string         `json:"kind"`   // stopped, you, command, thinking, soon, waiting (for its background work) or idle
 	Reason string         `json:"reason"` // stopped: t3, missing or settled. idle: you, blocked, working or nothing
 	Doing  *Doing         `json:"doing"`
 	News   map[string]int `json:"news"`  // what it is about to be told, by kind
@@ -50,15 +54,29 @@ func Look(s Snapshot, doing map[int]Doing, news map[string]int) Glance {
 			working++
 		}
 	}
-	var current *Doing
+	all, commands := []Doing{}, map[string]string{} // by topic
 	for _, d := range doing {
-		// Newest first, but a command that waits for its turn says less than one that runs.
-		if q := d.Step == "queue"; current == nil || (current.Step == "queue") && !q || q == (current.Step == "queue") && d.At.After(current.At) {
-			current = &d
-		}
+		all = append(all, d)
+		commands[d.Topic] = d.Command
 	}
+	// Newest first, but a command that waits for its turn says less than one that runs.
+	slices.SortFunc(all, func(a, b Doing) int {
+		if q := a.Step == "queue"; q != (b.Step == "queue") {
+			if q {
+				return 1
+			}
+			return -1
+		}
+		if c := b.At.Compare(a.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Topic, b.Topic)
+	})
 
-	g := Glance{Blocked: []Block{}}
+	g := Glance{Also: []Doing{}, Blocked: []Block{}, Ready: []string{}}
+	for _, a := range Ready(s, doing) {
+		g.Ready = append(g.Ready, a.ID)
+	}
 	best := -1
 	for _, t := range s.Plan.Topics {
 		run := s.Runs[t.ID]
@@ -71,10 +89,7 @@ func Look(s Snapshot, doing map[int]Doing, news map[string]int) Glance {
 		if run.State == "merged" || len(members) == 0 {
 			continue
 		}
-		var now string
-		if current != nil && current.Topic == t.ID {
-			now = current.Command
-		}
+		now := commands[t.ID]
 		if b, ok := blocked(s, t, run, members, now); ok {
 			g.Blocked = append(g.Blocked, b)
 			continue
@@ -95,12 +110,14 @@ func Look(s Snapshot, doing map[int]Doing, news map[string]int) Glance {
 		n.Kind, n.Reason = "stopped", "settled"
 	case self.NeedsYou:
 		n.Kind = "you"
-	case current != nil:
-		n.Kind, n.Doing = "command", current
-	case self.Busy():
+	case len(all) > 0:
+		n.Kind, n.Doing, g.Also = "command", &all[0], all[1:]
+	case self.Busy() && self.Status != "waiting":
 		n.Kind = "thinking"
 	case len(news) > 0:
 		n.Kind, n.News = "soon", news
+	case self.Status == "waiting":
+		n.Kind = "waiting"
 	default:
 		n.Kind, n.Count = "idle", working
 		switch {
@@ -115,6 +132,40 @@ func Look(s Snapshot, doing map[int]Doing, news map[string]int) Glance {
 		}
 	}
 	return g
+}
+
+// Ready lists the agents whose finished, committed work could land but is in no running
+// command. Work that waits for the user is not ready.
+func Ready(s Snapshot, doing map[int]Doing) []Agent {
+	out := []Agent{}
+	for _, a := range s.Agents {
+		w := own(a)
+		if w == nil || a.Integrator || a.Settled || a.Busy() || a.NeedsYou || a.Asks != "" || w.Ahead == 0 || slices.ContainsFunc(w.Files, uncommitted) {
+			continue
+		}
+		stop := false
+		for _, t := range s.Plan.Topics {
+			if !slices.Contains(t.Members, a.ID) {
+				continue
+			}
+			run := s.Runs[t.ID]
+			b, stuck := blocked(s, t, run, nil, "")
+			stop = run.State != "" || stuck && forUser(b) > 0
+			for _, d := range doing {
+				stop = stop || d.Topic == t.ID
+			}
+		}
+		if !stop {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Since is when the agent last did something; zero when T3 does not say.
+func (a Agent) Since() time.Time {
+	t, _ := time.Parse(time.RFC3339, a.UpdatedAt)
+	return t
 }
 
 func forUser(b Block) int {

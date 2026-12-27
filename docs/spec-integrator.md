@@ -63,7 +63,9 @@ Git is rescanned when a worktree changes, at most every 30 s.
 
 **Wake-ups:** a new worktree with work in it, a new predicted conflict, a
 finished agent, a working agent that does not know the test rules, an agent that
-did not take in its branch within 10 minutes, and a UI action.
+did not take in its branch within 10 minutes, finished work that nobody lands
+(after 10 minutes, then at most twice more), and a UI action. A thread that only
+waits for its background work is woken too: a message starts a turn beside it.
 Events within 60 s are sent together, with at least 3 minutes between two
 messages, except UI actions, which are sent at once. The message carries counts
 only, never text written by another agent.
@@ -200,6 +202,17 @@ Agents working in the main checkout (no worktree) are shown but not rerouted.
 
 Test commands are discovered from the repo's docs and CI on first use,
 confirmed once by the user, and stored in the state directory.
+
+### Subagents
+
+The integrator thread plans and decides. Landing subagents merge, test and land,
+at most 3 at once, so that the thread can always react.
+
+`land` needs the tests to have passed on exactly the latest target, and one test
+run fits on the machine. So where the integrator merges by itself, **one topic
+lands at a time and carries everything that is finished**, while the next one is
+prepared. In repos of others, a PR stays one purpose and landings run in
+parallel. Decided by the user on 2026-12-27.
 
 ### Landing
 

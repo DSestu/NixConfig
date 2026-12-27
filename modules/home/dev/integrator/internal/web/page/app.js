@@ -885,7 +885,7 @@ const agentName = (id) => { const a = snapshot.agents.find((x) => x.id === id); 
 const VERB = { merge: "Merging ", sync: "Sharing the work of ", test: "Testing ", blame: "Finding what broke ", land: "Landing " };
 const STEP = { queue: "waits for another test run, ", push: "opens the pull request, ", checks: "waits for the checks, ", merge: "merges the pull request, " };
 const STOPPED = { t3: "T3 Code is not answering", missing: "its thread is gone", settled: "its thread is settled" };
-const NEWS = { request: ["click", "of yours"], worktree: ["new worktree"], untold: ["agent", "to inform"], conflict: ["new conflict"], finished: ["finished agent"], late: ["agent", "to remind"] };
+const NEWS = { request: ["click", "of yours"], worktree: ["new worktree"], untold: ["agent", "to inform"], conflict: ["new conflict"], finished: ["finished agent"], late: ["agent", "to remind"], stuck: ["finished agent", "to land"] };
 
 function blockText(b) {
   const t = strong(topicTitle(b.topic));
@@ -900,17 +900,20 @@ function blockText(b) {
   }
 }
 
+function doingText({ command, topic, step, at }) {
+  const usual = command === "test" && !step && testShare({ testing: at })[0];
+  return [VERB[command], strong(topicTitle(topic)), el("span", "", " ", STEP[step] || "", stamp(at, "ran"), usual ? ` of about ${usual < 90 ? `${usual} s` : `${Math.round(usual / 60)} min`}` : "")];
+}
+
 function nowText({ kind, reason, doing, news, count }, first) {
   const soft = (...text) => el("span", "", " ", ...text);
   if (lost) return ["Stopped", soft("no contact with the integrator")];
   if (kind === "stopped") return ["Stopped", soft(STOPPED[reason])];
   if (kind === "you") return ["Waiting for your answer"];
-  if (kind === "command") {
-    const usual = doing.command === "test" && !doing.step && testShare({ testing: doing.at })[0];
-    return [VERB[doing.command], strong(topicTitle(doing.topic)), soft(STEP[doing.step] || "", stamp(doing.at, "ran"), usual ? ` of about ${usual < 90 ? `${usual} s` : `${Math.round(usual / 60)} min`}` : "")];
-  }
+  if (kind === "command") return doingText(doing);
   if (kind === "thinking") return ["Thinking", soft(snapshot.agents.find((a) => a.integrator)?.activity || "")];
   if (kind === "soon") return ["Starting in a moment", soft(Object.keys(NEWS).filter((k) => news[k]).map((k) => [plural(news[k], NEWS[k][0]), NEWS[k][1]].filter(Boolean).join(" ")).join(", "))];
+  if (kind === "waiting") return ["Working in the background"];
   const why = { you: ["it asked you something"], blocked: first && blockText(first), working: [`${plural(count, "agent")} still working`] }[reason];
   return ["Idle", soft(...(why || ["nothing to do"]))];
 }
@@ -930,11 +933,12 @@ function icon(...paths) {
 }
 
 function renderGlance() {
-  const { now, next, blocked } = snapshot.glance, stop = lost || now.kind === "stopped";
+  const { now, also, next, blocked } = snapshot.glance, stop = lost || now.kind === "stopped";
   const shown = blocked.slice(0, 3);
   const names = [...snapshot.plan.topics.map((t) => t.title), ...snapshot.agents.map((a) => a.title)];
   rebuild($("now"), [lost, now, names, blocked[0], now.kind === "thinking" && snapshot.agents.find((a) => a.integrator)?.activity], () => nowText(now, blocked[0]));
-  rebuild($("then"), [stop, next, blocked, names], () => (stop ? [] : [
+  rebuild($("then"), [stop, also, next, blocked, names], () => (stop ? [] : [
+    ...also.map((d) => el("p", "", icon("M12 7L33 20L12 33Z"), el("span", "", ...doingText(d)))),
     next && el("p", "", icon("M6 20H34M22 8L34 20L22 32"), el("span", "", ...nextText(next))),
     // An idle integrator already says the first one.
     ...shown.filter((b) => !(now.reason === "blocked" && b === shown[0])).map((b) => el("p", "", icon("M20 5A15 15 0 1 0 20 35A15 15 0 1 0 20 5", "M10 30L30 10"), el("span", "", ...blockText(b)))),
@@ -963,11 +967,11 @@ function renderAsks() {
 function renderDone() {
   const { done } = model, shown = done.slice(0, 5), columnOf = (a) => model.columns.find((t) => t.members.some((m) => m.id === a.id))?.id;
   $("done").hidden = done.length === 0;
-  rebuild($("done").querySelector("ul"), [shown.map((a) => [a.id, titleOf(a), a.updatedAt, a.link, columnOf(a)]), done.length], () => [
+  rebuild($("done").querySelector("ul"), [shown.map((a) => [a.id, titleOf(a), a.updatedAt, a.link, columnOf(a)]), done.length, snapshot.glance.ready], () => [
     ...shown.map((a) => {
       const col = columnOf(a);
       const name = col ? button("", `done ${a.id}`, () => choose(col, a.id), titleOf(a)) : t3Link(a) ? Object.assign(link(titleOf(a), a.link, `done ${a.id}`), { className: "" }) : strong(titleOf(a));
-      return el("li", "", name, " ", stamp(a.updatedAt, "ago"));
+      return el("li", "", name, snapshot.glance.ready.includes(a.id) ? " waits to land, " : " ", stamp(a.updatedAt, "ago"));
     }),
     done.length > shown.length && el("li", "", `and ${done.length - shown.length} more`),
   ]);
@@ -993,13 +997,24 @@ const paint = (parts, parent) => parts.forEach(([tag, attrs, ...inner]) => paint
 
 // Weaver sits in the column of the topic. A narrow column only has room for a small copy, so the big one stays in the banner.
 function placeWho() {
-  const { kind, doing } = snapshot.glance.now;
-  const pose = lost || kind === "stopped" ? "stopped" : kind === "command" ? POSE[doing.command] : kind === "thinking" || kind === "soon" ? "think" : "idle";
+  const { now: { kind, doing }, also } = snapshot.glance;
+  const pose = lost || kind === "stopped" ? "stopped" : kind === "command" ? POSE[doing.command] : ["thinking", "soon", "waiting"].includes(kind) ? "think" : "idle";
   const c = POSE[doing?.command] === pose && cols.get(doing.topic), far = Boolean(c?.at && !c.roomy);
   seat($("who"), pose, c, !far);
-  $("mark").hidden = !far;
-  if (far) seat($("mark"), pose, c, true);
-  else $("mark").classList.remove("placed");
+  const spots = new Map(); // topic -> pose, for the small copies
+  if (far) spots.set(doing.topic, pose);
+  if (kind === "command" && !lost) for (const d of also) if (cols.get(d.topic)?.at && d.topic !== doing.topic) spots.set(d.topic, POSE[d.command]);
+  for (const m of document.querySelectorAll(".mark")) if (!spots.has(m.dataset.topic)) m.remove();
+  for (const [topic, p] of spots) {
+    let m = [...document.querySelectorAll(".mark")].find((n) => n.dataset.topic === topic);
+    if (!m) {
+      m = el("div", "who mark");
+      m.dataset.topic = topic;
+      m.setAttribute("aria-hidden", "true");
+      document.body.append(m);
+    }
+    seat(m, p, cols.get(topic), true);
+  }
 }
 
 function seat(who, pose, c, inside) {

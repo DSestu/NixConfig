@@ -250,6 +250,7 @@ main:not([aria-busy=true]) #loading { display: none; }
 @keyframes nod { 0%, 60%, 100% { transform: none; } 18% { transform: scale(1.45) rotate(-8deg); } }
 
 /* The integrator */
+body { overflow-x: clip; } /* Weaver may reach past the edge */
 .who { position: absolute; left: 0; top: 0; z-index: 3; width: 132px; height: 132px; pointer-events: none; }
 .who.placed { transition: transform .8s var(--out); }
 .who svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
