@@ -21,6 +21,7 @@ type Plan struct {
 	Summaries map[string]Summary `json:"summaries"` // by agent id
 	Subagents []Subagent         `json:"subagents"`
 	Decisions []Decision         `json:"decisions"`
+	Worktrees map[string]string  `json:"worktrees"` // by thread id, where T3 does not know the agent works elsewhere
 	UpdatedAt *time.Time         `json:"updatedAt"` // null until the first plan
 }
 
@@ -60,7 +61,7 @@ type Subagent struct {
 
 // EmptyPlan is a plan before the agent wrote one.
 func EmptyPlan() Plan {
-	return Plan{Topics: []Topic{}, Summaries: map[string]Summary{}, Subagents: []Subagent{}, Decisions: []Decision{}}
+	return Plan{Topics: []Topic{}, Summaries: map[string]Summary{}, Subagents: []Subagent{}, Decisions: []Decision{}, Worktrees: map[string]string{}}
 }
 
 type patch struct {
@@ -68,11 +69,12 @@ type patch struct {
 	Summaries map[string]*string `json:"summaries"`
 	Subagents *[]Subagent        `json:"subagents"`
 	Decisions *[]Decision        `json:"decisions"`
+	Worktrees map[string]*string `json:"worktrees"`
 	Done      []string           `json:"done"` // ids of handled requests
 }
 
 // Apply changes p by a JSON patch: topics, subagents and decisions replace the whole list, summaries
-// merge by agent and null removes one. It returns the ids of the requests the agent handled.
+// and worktrees merge by agent and null removes one. It returns the ids of the requests the agent handled.
 // Errors are worded for the agent that wrote the patch.
 func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, []string, error) {
 	var c patch
@@ -84,14 +86,29 @@ func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, []string, er
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return p, nil, errors.New("patch: more than one JSON value")
 	}
-	known := map[string]bool{}
+	known, linked := map[string]bool{}, map[string]bool{}
 	for _, a := range s.Agents {
 		known[a.ID] = true
+		if a.Worktree != nil && !a.SharedCheckout {
+			linked[a.Worktree.Path] = true
+		}
 	}
+	claims, err := claim(p.Worktrees, c.Worktrees, known, linked)
+	if err != nil {
+		return p, nil, err
+	}
+	old, err := useThreads(p.Topics, claims)
+	p.Worktrees = claims
 	// Bring back a decoded null list as an empty one.
-	if c.Topics != nil {
-		old := p.Topics
-		p.Topics = append([]Topic{}, *c.Topics...)
+	if c.Topics == nil {
+		if err != nil {
+			return p, nil, err
+		}
+		p.Topics = old
+	} else {
+		if p.Topics, err = useThreads(append([]Topic{}, *c.Topics...), claims); err != nil {
+			return p, nil, err
+		}
 		if err := errors.Join(checkHolds(old, p.Topics, s.Controls, known), checkTopics(p.Topics, known), checkPins(p.Topics, s.Controls.Pins)); err != nil {
 			return p, nil, err
 		}
@@ -153,8 +170,55 @@ func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, []string, er
 
 var slug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+// claim merges the worktrees the agent found for threads into the known ones.
+func claim(old map[string]string, patch map[string]*string, known, linked map[string]bool) (map[string]string, error) {
+	claims, owner := map[string]string{}, map[string]string{}
+	for id, path := range old {
+		if _, changed := patch[id]; known[id] && !changed {
+			claims[id], owner[path] = path, id
+		}
+	}
+	for id, path := range patch {
+		if path == nil {
+			continue
+		}
+		if !known[id] || strings.HasPrefix(id, orphan) || !linked[*path] {
+			return nil, fmt.Errorf("worktree of %q: needs the id of a listed thread and the path of a listed worktree, not the main checkout", id)
+		}
+		if owner[*path] != "" {
+			return nil, fmt.Errorf("worktree %q is already the one of %q: set that to null first", *path, owner[*path])
+		}
+		claims[id], owner[*path] = *path, id
+	}
+	return claims, nil
+}
+
+// useThreads copies topics and names a claimed worktree by its thread. An agent can only be in one place.
+func useThreads(topics []Topic, claims map[string]string) ([]Topic, error) {
+	thread, owner := map[string]string{}, map[string]string{}
+	for id, path := range claims {
+		thread[orphan+path] = id
+	}
+	topics = slices.Clone(topics)
+	var err error
+	for i, t := range topics {
+		members := slices.Clone(t.Members)
+		for j, m := range members {
+			if id := thread[m]; id != "" {
+				m, members[j] = id, id
+			}
+			if owner[m] != "" {
+				err = fmt.Errorf("agent %q is in %q and %q", m, owner[m], t.ID)
+			}
+			owner[m] = t.ID
+		}
+		topics[i].Members = members
+	}
+	return topics, err
+}
+
 func checkTopics(topics []Topic, known map[string]bool) error {
-	owner, after := map[string]string{}, map[string]string{}
+	after := map[string]string{}
 	for i, t := range topics {
 		if !slug.MatchString(t.ID) {
 			return fmt.Errorf("topic id %q: use lowercase words joined by dashes", t.ID)
@@ -178,12 +242,7 @@ func checkTopics(topics []Topic, known map[string]bool) error {
 			if !known[m] {
 				return fmt.Errorf("topic %q: unknown agent %q", t.ID, m)
 			}
-			if owner[m] != "" {
-				return fmt.Errorf("agent %q is in %q and %q", m, owner[m], t.ID)
-			}
-			owner[m] = t.ID
 		}
-		topics[i].Members = slices.Clone(t.Members)
 	}
 	for id := range after {
 		steps := 0

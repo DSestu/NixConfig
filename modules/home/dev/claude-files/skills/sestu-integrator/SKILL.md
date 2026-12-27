@@ -41,14 +41,21 @@ Then end the turn. Do not poll: the program wakes you.
 
 1. `integrator state --brief` lists open agents (`plan`, `controls`, `runs`, `links` and `settings` come with it), `overlaps` between worktrees (`conflict: true` means the merge fails today, `false` means both change the same files but merge cleanly).
 2. `t3_thread_list` with `includeSubagents: true` gives the subagents: threads with a `parentThreadId`. Report the running ones whose parent is in the list.
-3. If a title does not tell what an agent is for, read its first messages with `t3_thread_read`. For a conflict, look at both diffs (`git -C <path> diff <defaultBranch>...HEAD -- <file>` and `git -C <path> diff -- <file>`).
-4. Group the worktrees into topics. One topic is one future PR:
+3. An agent without a title and with an id `worktree:<path>` is a worktree no thread claims. Often a listed agent made it itself (`git worktree add`), and T3 still points at its first checkout. Compare the branch and files with what the listed agents say they do; when unsure, read the thread for the path. Then link them, and the page shows them as one:
+
+   ```bash
+   integrator update <<< '{"worktrees": {"<thread id>": "<path>"}}'
+   ```
+
+   The plan then uses the thread id. If the thread already is in another topic, send `topics` in the same patch. `null` removes a link.
+4. If a title does not tell what an agent is for, read its first messages with `t3_thread_read`. For a conflict, look at both diffs (`git -C <path> diff <defaultBranch>...HEAD -- <file>` and `git -C <path> diff -- <file>`).
+5. Group the worktrees into topics. One topic is one future PR:
    - Group by purpose, not by shared files. **Two worktrees that touch the same file are not one topic for that reason alone.** A colleague must be able to review the PR as one piece of work.
    - Two topics that need the same change: plan the shared part first, or put one topic `after` the other.
    - Agents in the main checkout (`sharedCheckout`) are not planned.
    - `controls.pins` is where the user put an agent; the program refuses a plan that ignores it. `""` means a topic of its own.
    - Splitting a topic in `controls.approveSplits`: ask first with a decision (below).
-5. Store it. Topics and subagents replace the whole list; summaries are merged by agent, and `null` removes one:
+6. Store it. Topics and subagents replace the whole list; summaries are merged by agent, and `null` removes one:
 
    ```bash
    integrator update <<'JSON'
@@ -122,7 +129,7 @@ A message starting with "Automatic message from the integrator program" says wha
    - `decide`: carry out the chosen `option`.
 
    Then report them done, in the same patch as the new plan: `{"done": ["<request id>"], ...}`.
-2. **New worktrees and uninformed agents**: plan them and tell them.
+2. **New worktrees and uninformed agents**: link a worktree to the agent that made it ("Plan", step 3), plan them and tell them.
 3. **Conflicts**: change the plan or merge early if that avoids them.
 4. **Finished agents**: go through "Test and land" for their topic.
 5. **Agents that did not take in their branch**: remind them once. After that, make it a decision.
