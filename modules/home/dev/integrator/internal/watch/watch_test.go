@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DSestu/NixConfig/integrator/internal/git"
+	"github.com/DSestu/NixConfig/integrator/internal/state"
 	"github.com/DSestu/NixConfig/integrator/internal/t3"
 )
 
@@ -176,6 +177,28 @@ func TestT3Down(t *testing.T) {
 	f.tick(again)
 	if got := again.Current().History; len(got) != 2 {
 		t.Errorf("restart: %+v", got)
+	}
+}
+
+func TestClicked(t *testing.T) {
+	f, dir := newFake(1), t.TempDir()
+	w := f.watcher(t, dir)
+	ch, cancel := w.Subscribe()
+	defer cancel()
+	f.tick(w)
+	<-ch
+	click := func(c *state.Controls) error { c.Holds["one"] = true; return nil }
+	if err := state.EditControls(dir, click); err != nil {
+		t.Fatal(err)
+	}
+	w.Clicked() // no tick in between
+	select {
+	case got := <-ch:
+		if !got.Controls.Holds["one"] || len(got.Agents) == 0 {
+			t.Errorf("snapshot after a click: %+v", got)
+		}
+	default:
+		t.Error("the page has to wait for the next refresh")
 	}
 }
 

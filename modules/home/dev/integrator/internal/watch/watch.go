@@ -120,6 +120,22 @@ func (w *Watcher) Tick(ctx context.Context) {
 	}
 }
 
+// Clicked shows what the user just decided at once, because a full refresh can take
+// many seconds, and then starts one.
+func (w *Watcher) Clicked() {
+	w.mu.Lock()
+	c, err := state.ReadControls(w.cfg.StateDir)
+	if err != nil {
+		log.Print(err)
+	} else if !w.current.GeneratedAt.IsZero() {
+		next := w.current
+		next.Controls = c
+		w.send(next)
+	}
+	w.mu.Unlock()
+	w.Kick()
+}
+
 // Kick makes Run refresh now.
 func (w *Watcher) Kick() {
 	select {
@@ -420,6 +436,15 @@ func (w *Watcher) publish(ctx context.Context) {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// A click since readRuns must not disappear from the page again.
+	if c, err := state.ReadControls(w.cfg.StateDir); err == nil {
+		next.Controls = c
+	}
+	w.send(next)
+}
+
+// send makes next the current snapshot. The caller holds w.mu.
+func (w *Watcher) send(next state.Snapshot) {
 	w.current = next
 	for ch := range w.subs {
 		// Latest value wins: drop what the subscriber has not read.
