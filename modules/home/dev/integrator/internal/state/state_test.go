@@ -110,6 +110,11 @@ func TestDiff(t *testing.T) {
 	if got := kinds(a, b); got != "needs_you,agent_added" {
 		t.Errorf("change: %s", got)
 	}
+	settled := thread("t", "/w/a")
+	settled.Settled = true
+	if got := kinds(a, snap(settled)) + kinds(snap(settled), snap(settled)); got != "status" {
+		t.Errorf("settled: %s", got)
+	}
 	// The thread disappears; its worktree stays.
 	if got := kinds(a, snap()); got != "agent_removed" {
 		t.Errorf("disappears: %s", got)
