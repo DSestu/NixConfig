@@ -434,7 +434,7 @@ function renderRoutes() {
     const branch = run.branch || t.branch;
     const from = el(branch && t.people.length > 1 ? "ol" : "ul", "from");
     from.setAttribute("aria-label", branch ? "Merged in this order" : "Work");
-    from.append(...t.people.map((a) => { 
+    from.append(...t.people.map((a) => {
       const li = el("li");
       const done = landed || merged.includes(a.id);
       li.toggleAttribute("data-done", done);
