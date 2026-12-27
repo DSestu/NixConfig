@@ -86,7 +86,7 @@ func TestClean(t *testing.T) {
 		}
 	}
 	branches := f.git("repo", "for-each-ref", "--format=%(refname:short)", "refs/heads")
-	if got, want := strings.Fields(branches), "backup/old main work/dirty work/empty work/env work/more work/open work/server work/unlanded"; strings.Join(got, " ") != want {
+	if got, want := strings.Fields(branches), "backup/old main work/dirty work/empty work/env work/guest work/more work/open work/server work/unlanded"; strings.Join(got, " ") != want {
 		t.Errorf("branches left:\n got %v\nwant %s", got, want)
 	}
 	if out := f.git("repo", "ls-remote", "--heads", "origin"); strings.Contains(out, "integration") || !strings.Contains(out, "main") {
