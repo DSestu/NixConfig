@@ -90,7 +90,7 @@ func (e *Env) Merge(ctx context.Context, id string) (Merged, error) {
 			if strings.HasPrefix(label, "work") {
 				agent = what
 			}
-			e.event("merged", agent, "Merged "+label+" into "+branch)
+			e.event("merged", id, agent, "Merged "+label+" into "+branch)
 			return true, nil
 		}
 		files, ferr := unmerged(ctx, res.Path)
@@ -101,7 +101,7 @@ func (e *Env) Merge(ctx context.Context, id string) (Merged, error) {
 		}
 		res.Steps = append(res.Steps, Step{what, "conflict"})
 		res.Conflict = &state.Conflict{With: what, Files: files}
-		e.event("merge_conflict", "", fmt.Sprintf("Merging %s into %s needs a resolution", label, branch))
+		e.event("merge_conflict", id, "", fmt.Sprintf("Merging %s into %s needs a resolution", label, branch))
 		return false, nil
 	}
 	finish := func(err error) (Merged, error) {

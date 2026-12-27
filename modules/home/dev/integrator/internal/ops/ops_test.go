@@ -261,10 +261,13 @@ func TestTestOncePerCode(t *testing.T) {
 	f.commit("b", "bad", "x")
 	f.merge("one")
 
-	line := `echo ran >> "$FAKE/ran"; ! test -e bad`
+	line := `cp "` + filepath.Join(f.Dir, "runs.json") + `" "$FAKE/during"; echo ran >> "$FAKE/ran"; ! test -e bad`
 	res, cached := f.test("one", line)
 	if res.OK || cached {
 		t.Fatalf("%+v %v", res, cached)
+	}
+	if b, _ := os.ReadFile(filepath.Join(f.tmp, "during")); !strings.Contains(string(b), `"testing":"2`) || f.fresh().Runs["one"].Testing != nil {
+		t.Errorf("the page cannot see that tests run, or sees it for ever: %s", b)
 	}
 	if _, cached = f.test("one", line); !cached {
 		t.Error("ran twice on the same code")
@@ -352,7 +355,7 @@ func TestLand(t *testing.T) {
 	if err != nil || res.State != "merged" || !slices.Contains(res.Remove, "work/a") {
 		t.Fatalf("%v %+v", err, res)
 	}
-	if r := f.fresh().Runs["one"]; r.State != "merged" || r.Squash == "" || r.Tip == "" {
+	if r := f.fresh().Runs["one"]; r.State != "merged" || r.Squash == "" || r.Tip == "" || r.Title == "" || r.LandedAt == nil {
 		t.Errorf("%+v", r)
 	}
 	if got := f.git("remote", "show", "main:base"); got != "1\n2\n3\n4\nA" {

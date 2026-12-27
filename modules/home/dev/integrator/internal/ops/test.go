@@ -87,6 +87,12 @@ func (e *Env) Test(ctx context.Context, id string, again bool) (res state.Test, 
 	}
 	start := time.Now()
 	res = state.Test{Tree: tree, Command: set.Test, At: start, Log: filepath.Join(logs, fmt.Sprintf("%s-%d.log", id, start.Unix()))}
+	if err := state.EditRun(e.Dir, id, func(r *state.Run) { r.Testing = &start }); err != nil {
+		return res, false, err
+	}
+	e.event("testing", id, "", "Tests started on "+r.Branch)
+	// Only shows progress. After a kill it stays until the next run; the page ignores old ones.
+	defer func() { _ = state.EditRun(e.Dir, id, func(r *state.Run) { r.Testing = nil }) }()
 	res.OK, err = shell(ctx, r.Path, set.Test, res.Log)
 	if err != nil {
 		return res, false, err
@@ -110,7 +116,7 @@ func (e *Env) Test(ctx context.Context, id string, again bool) (res state.Test, 
 	if res.OK {
 		text = "Tests passed on " + r.Branch
 	}
-	e.event("tested", "", text)
+	e.event("tested", id, "", text)
 	return res, false, state.EditRun(e.Dir, id, func(r *state.Run) { r.Test = &res })
 }
 

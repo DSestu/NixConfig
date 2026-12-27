@@ -39,11 +39,15 @@ type Run struct {
 	Base     string    `json:"base"` // commit the branch started from
 	Conflict *Conflict `json:"conflict"`
 	Test     *Test     `json:"test"` // latest full run
-	PR       string    `json:"pr"`
-	State    string    `json:"state"`  // "", "open" or "merged"
-	Tip      string    `json:"tip"`    // last commit of the branch when it landed
-	Squash   string    `json:"squash"` // the commit it became on the target
-	Took     []string  `json:"took"`   // members whose work went into the branch
+	// Testing is when the full run in progress started.
+	Testing  *time.Time `json:"testing"`
+	PR       string     `json:"pr"`
+	State    string     `json:"state"` // "", "open" or "merged"
+	Title    string     `json:"title"` // the topic's title when it landed: it may leave the plan
+	LandedAt *time.Time `json:"landedAt"`
+	Tip      string     `json:"tip"`    // last commit of the branch when it landed
+	Squash   string     `json:"squash"` // the commit it became on the target
+	Took     []string   `json:"took"`   // members whose work went into the branch
 	// Sync holds when each member was last asked to take in the branch.
 	Sync map[string]time.Time `json:"sync"`
 }

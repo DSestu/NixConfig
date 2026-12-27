@@ -89,11 +89,19 @@ integrator's judgment on "close" pairs and by the batch tests.
 
 A local web page, opened in T3's preview pane or any browser. Top to bottom:
 
-1. **Needs you:** decisions waiting, each with its buttons.
-2. **Map:** topic → worktrees → integration branch → target. Each worktree
-   shows its agent, a one-line activity, state, conflicts and test status.
-   Current routes are solid lines, planned routes dashed.
-3. **History:** what was done, when and why.
+1. **Headline:** who waits for the user and since when, or what is running.
+2. **Map:** a git graph of the day. main runs from left to right, each
+   topic's work flows into it, and what is planned lies right of "now".
+3. **Columns:** every topic stands upright, from its agents at the bottom,
+   through tests and pull request, up to main. "Now" and main are one line
+   through all columns. The chosen topic is wide and shows its decisions, its
+   agents and the details of the chosen agent; the others stay narrow.
+4. **Finished** and **Everything that happened**, folded.
+
+Solid means done, tinted means in progress, outlined means still to come.
+Cream (black in light mode) is only used for what needs the user, red only
+for conflicts. Movement shows a change (work joining, tests passing, a topic
+landing) and stops when the system asks for reduced motion.
 
 | Action | Effect |
 |---|---|
@@ -102,8 +110,8 @@ A local web page, opened in T3's preview pane or any browser. Top to bottom:
 | Pause or resume an agent | Interrupts, or messages it to continue |
 | Hold or release a topic | Nothing in the topic is merged or landed while held |
 
-Selecting a worktree shows a summary: last message, changed files with line
-counts, last test result, and a link to the full thread in T3.
+Selecting an agent shows its last message, conflicts, subagents, changed
+files, branch, and a link to the full thread in T3.
 
 Before each UI task, use the repo's frontend skills. State is never shown by
 colour alone, and every action works by keyboard.
@@ -210,6 +218,8 @@ Development:
 
 ```bash
 cd modules/home/dev/integrator
+./dev.sh restart   # test, build, use this build everywhere; no NixOS switch
+./dev.sh off       # back to the installed version
 go test ./... && go vet ./... && gofmt -l .
 nix build .#nixosConfigurations.<profile>.config.system.build.toplevel  # via a subagent
 ```

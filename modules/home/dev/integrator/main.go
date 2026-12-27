@@ -53,7 +53,28 @@ const usage = `usage: integrator <command> [--repo path]
 
 var errInactive = errors.New("not running")
 
+// devDir is this directory's path in a build made by dev.sh, else empty.
+var devDir string
+
+// useDev replaces an installed program by the build dev.sh linked, so that everything that
+// calls integrator runs it. Without a link it returns.
+func useDev() {
+	base, err := state.Base()
+	if err != nil {
+		return
+	}
+	dev := filepath.Join(base, "dev")
+	if _, err := os.Stat(dev); err != nil {
+		return
+	}
+	err = syscall.Exec(dev, os.Args, os.Environ())
+	fmt.Fprintln(os.Stderr, "integrator: using the installed version:", err)
+}
+
 func main() {
+	if devDir == "" {
+		useDev()
+	}
 	err := run(os.Args[1:], os.Stdout)
 	if errors.Is(err, errInactive) {
 		os.Exit(1)
@@ -428,7 +449,7 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%d", addr.Port)
 	srv := &http.Server{
-		Handler:           guard(addr.Port, remote, web.Handler(w, web.Actions{Dir: r.dir, Token: web.NewToken(), Kick: w.Kick})),
+		Handler:           guard(addr.Port, remote, web.Handler(w, web.Actions{Dir: r.dir, Token: web.NewToken(), Kick: w.Kick, Page: devPage()})),
 		ReadHeaderTimeout: 5 * time.Second,
 		// Ends streaming requests on shutdown, which would otherwise wait for them.
 		BaseContext: func(net.Listener) context.Context { return ctx },
@@ -500,10 +521,20 @@ func status(r repo, asJSON bool, out io.Writer) error {
 	default:
 		fmt.Fprintf(out, "inactive: %s\n", r.name)
 	}
+	if devDir != "" && !asJSON {
+		fmt.Fprintf(out, "development build, skill: %s\n", filepath.Join(devDir, "../claude-files/skills/sestu-integrator/SKILL.md"))
+	}
 	if !active {
 		return errInactive
 	}
 	return nil
+}
+
+func devPage() string {
+	if devDir == "" {
+		return ""
+	}
+	return filepath.Join(devDir, "internal/web/page")
 }
 
 func stop(r repo, out io.Writer) error {

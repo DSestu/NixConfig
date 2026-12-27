@@ -41,6 +41,7 @@ type Decision struct {
 	Title   string   `json:"title"`
 	Detail  string   `json:"detail"`
 	Options []string `json:"options"`
+	Topic   string   `json:"topic,omitempty"` // shown in that topic's column; else above all
 }
 
 // Summary says in one line what an agent is building and how far it is.

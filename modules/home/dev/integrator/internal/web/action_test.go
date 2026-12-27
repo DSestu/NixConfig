@@ -3,6 +3,8 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -80,5 +82,18 @@ func TestActions(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if !strings.Contains(rec.Body.String(), `content="secret"`) {
 		t.Error("the page did not get its token")
+	}
+
+	// Development: edits show without a rebuild.
+	h = Handler(fixed{s}, Actions{Token: "secret", Page: dir})
+	for _, text := range []string{"one {{token}}", "two {{token}}"} {
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if want := strings.Replace(text, "{{token}}", "secret", 1); rec.Body.String() != want {
+			t.Errorf("got %q, want %q", rec.Body.String(), want)
+		}
 	}
 }

@@ -63,6 +63,7 @@ type Agent struct {
 	Settled        bool          `json:"settled"`
 	Activity       string        `json:"activity"`
 	LastMessage    string        `json:"lastMessage"`
+	StartedAt      string        `json:"startedAt"`
 	UpdatedAt      string        `json:"updatedAt"`
 	Worktree       *git.Worktree `json:"worktree"`
 	SharedCheckout bool          `json:"sharedCheckout"`
@@ -88,6 +89,7 @@ type Event struct {
 	At      time.Time `json:"at"`
 	Kind    string    `json:"kind"`
 	AgentID string    `json:"agentId"`
+	Topic   string    `json:"topic,omitempty"`
 	Title   string    `json:"title"`
 	Text    string    `json:"text"`
 }
@@ -112,7 +114,7 @@ func Join(threads []Thread, worktrees []git.Worktree) []Agent {
 		a := Agent{
 			ID: t.ThreadID, ThreadID: t.ThreadID, Title: t.Title, Link: t.Link,
 			Status: t.Status, Provider: t.ProviderInstanceID, Model: t.Model,
-			Settled: t.Settled, UpdatedAt: t.UpdatedAt,
+			Settled: t.Settled, StartedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 			Activity: activity(t.LastMessage), LastMessage: truncate(t.LastMessage, 4000),
 		}
 		if !t.Settled && !t.Detail.Archived {
@@ -328,8 +330,8 @@ func Prepend(history, events []Event) []Event {
 	return out[:min(len(out), MaxHistory)]
 }
 
-// Dir is the state directory for a repo, created private.
-func Dir(owner, repo string) (string, error) {
+// Base is the directory that holds the state of all repos.
+func Base() (string, error) {
 	base := os.Getenv("XDG_STATE_HOME")
 	if !filepath.IsAbs(base) {
 		home, err := os.UserHomeDir()
@@ -338,7 +340,16 @@ func Dir(owner, repo string) (string, error) {
 		}
 		base = filepath.Join(home, ".local", "state")
 	}
-	dir := filepath.Join(base, "integrator", owner+"-"+repo)
+	return filepath.Join(base, "integrator"), nil
+}
+
+// Dir is the state directory for a repo, created private.
+func Dir(owner, repo string) (string, error) {
+	base, err := Base()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, owner+"-"+repo)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
