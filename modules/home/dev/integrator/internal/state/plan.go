@@ -328,6 +328,7 @@ func Brief(s Snapshot) any {
 		Title    string   `json:"title"`
 		Status   string   `json:"status"`
 		NeedsYou bool     `json:"needsYou,omitempty"`
+		Asks     string   `json:"asks,omitempty"`
 		Activity string   `json:"activity,omitempty"`
 		Path     string   `json:"path,omitempty"`
 		Branch   string   `json:"branch,omitempty"`
@@ -343,7 +344,7 @@ func Brief(s Snapshot) any {
 		if a.Integrator || !a.Open() {
 			continue
 		}
-		b := agent{ID: a.ID, Title: a.Title, Status: a.Status, NeedsYou: a.NeedsYou, Activity: a.Activity, Shared: a.SharedCheckout}
+		b := agent{ID: a.ID, Title: a.Title, Status: a.Status, NeedsYou: a.NeedsYou, Asks: a.Asks, Activity: a.Activity, Shared: a.SharedCheckout}
 		if w := a.Worktree; w != nil {
 			b.Path, b.Branch, b.Error = w.Path, w.Branch, w.Error
 			// The main checkout's changes belong to nobody in particular.

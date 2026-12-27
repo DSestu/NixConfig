@@ -76,6 +76,29 @@ func TestNeedsYou(t *testing.T) {
 	}
 }
 
+func TestAsksIsNotNeedsYou(t *testing.T) {
+	for _, tc := range []struct {
+		status, message  string
+		waiting, settled bool
+		want             string
+		needs            bool
+	}{
+		{status: "completed", message: "Shall I?", want: "Shall I?"},
+		{status: "idle", message: "Shall I?", want: "Shall I?"},
+		{status: "running", message: "Shall I?"},
+		{status: "waiting", message: "Shall I?"}, // for its own background work
+		{status: "completed", message: "Shall I?", settled: true},
+		{status: "waiting", message: "One.\n\nPick a colour below", waiting: true, want: "Pick a colour below", needs: true},
+		{status: "completed", message: strings.Repeat("Long. ", 900) + "Shall I?", want: "Shall I?"},
+	} {
+		th := thread("t", "")
+		th.Status, th.LastMessage, th.WaitingForInput, th.Settled = tc.status, tc.message, tc.waiting, tc.settled
+		if a := Join([]Thread{th}, wts, nil)[0]; a.Asks != tc.want || a.NeedsYou != tc.needs {
+			t.Errorf("%+v: %q %v", tc, a.Asks, a.NeedsYou)
+		}
+	}
+}
+
 func TestActivity(t *testing.T) {
 	for in, want := range map[string]string{
 		"\n\n## Done now\nmore":  "Done now",
@@ -109,6 +132,11 @@ func TestDiff(t *testing.T) {
 	a, b := snap(thread("t", "/w/a")), snap(failed, thread("u", ""))
 	if got := kinds(a, b); got != "needs_you,agent_added" {
 		t.Errorf("change: %s", got)
+	}
+	question := thread("t", "/w/a")
+	question.Status, question.LastMessage = "completed", "Shall I?"
+	if got := kinds(a, snap(question)) + " " + kinds(snap(question), snap(question)); got != "status,needs_you " {
+		t.Errorf("question: %q", got)
 	}
 	settled := thread("t", "/w/a")
 	settled.Settled = true

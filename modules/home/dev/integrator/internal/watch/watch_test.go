@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 var ctx = context.Background()
 
 type fake struct {
+	text             string // the last message of every thread
 	mu               sync.Mutex
 	now              time.Time
 	rows             []map[string]any
@@ -62,7 +64,11 @@ func (f *fake) run(_ context.Context, _, _ string, args ...string) ([]byte, erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.running--
-	return []byte(`{"thread":{"worktreePath":"/w/a"},"messages":[{"role":"assistant","text":"working"},{"role":"user","text":"go"}]}`), nil
+	text := f.text
+	if text == "" {
+		text = "working"
+	}
+	return fmt.Appendf(nil, `{"thread":{"worktreePath":"/w/a"},"messages":[{"role":"assistant","text":%q},{"role":"user","text":"go"}]}`, text), nil
 }
 
 func (f *fake) watcher(t *testing.T, dir string) *Watcher {
@@ -200,6 +206,41 @@ func TestClicked(t *testing.T) {
 		}
 	default:
 		t.Error("the page has to wait for the next refresh")
+	}
+}
+
+// A turn can begin and end between two looks, so its closing question must not wait a minute.
+func TestShortTurn(t *testing.T) {
+	f := newFake(1)
+	f.rows[0]["status"] = "completed"
+	w := f.watcher(t, t.TempDir())
+	f.tick(w)
+	f.rows[0]["updatedAt"], f.text = "2", "Shall I?"
+	f.tick(w)
+	f.tick(w)
+	if a := w.Current().Agents[0]; a.Asks != "Shall I?" || f.shows["0"] != 2 {
+		t.Errorf("%q after %d reads", a.Asks, f.shows["0"])
+	}
+}
+
+func TestGlance(t *testing.T) {
+	f, dir := newFake(1), t.TempDir()
+	w := f.watcher(t, dir)
+	w.cfg.Thread = "0"
+	if err := state.EditDoing(dir, func(m map[int]state.Doing) { m[os.Getpid()] = state.Doing{Command: "test", At: f.now} }); err != nil {
+		t.Fatal(err)
+	}
+	ch, cancel := w.Subscribe()
+	defer cancel()
+	f.tick(w)
+	if got := <-ch; got.Glance.Now.Kind != "command" || got.Glance.Now.Doing.Command != "test" {
+		t.Errorf("%+v", got.Glance)
+	}
+	w.Tick(ctx) // at the same time, because the clock is part of a snapshot
+	select {
+	case got := <-ch:
+		t.Errorf("a command that just goes on is no news: %+v", got.Glance)
+	default:
 	}
 }
 

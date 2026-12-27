@@ -22,6 +22,8 @@ func (e *Env) Sync(ctx context.Context, id string) ([]Note, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, done := e.doing("sync", id, "")
+	defer done()
 	notes := []Note{}
 	t, _ := e.topic(id)
 	for _, m := range t.Members {

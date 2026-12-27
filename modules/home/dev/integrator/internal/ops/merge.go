@@ -48,6 +48,8 @@ func (e *Env) Merge(ctx context.Context, id string) (Merged, error) {
 		return res, err
 	}
 	defer unlock()
+	_, done := e.doing("merge", id, "")
+	defer done()
 	target, err := e.target(ctx, t)
 	if err != nil {
 		return res, err

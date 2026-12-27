@@ -89,19 +89,38 @@ integrator's judgment on "close" pairs and by the batch tests.
 
 A local web page, opened in T3's preview pane or any browser. Top to bottom:
 
-1. **Headline:** who waits for the user and since when, or what is running.
-2. **Map:** a git graph of the day. main runs from left to right, each
+1. **Now, Next, Blocked:** what the integrator does, what comes next, and
+   which topics can't go on because of whom. The program works this out from
+   recorded facts. "Idle" always has a reason.
+2. **Asks you:** each open question with its text and waiting time, longest
+   first, and the integrator's own decisions. Also a plain-text question at the
+   end of a turn (`asks`), found by rules in Go, without a model. When unsure,
+   it asks.
+3. **Map:** a git graph of the day. main runs from left to right, each
    topic's work flows into it, and what is planned lies right of "now".
-3. **Columns:** every topic stands upright, from its agents at the bottom,
+4. **Columns:** every topic stands upright, from its agents at the bottom,
    through tests and pull request, up to main. "Now" and main are one line
    through all columns. The chosen topic is wide and shows its decisions, its
    agents and the details of the chosen agent; the others stay narrow.
-4. **Finished** and **Everything that happened**, folded.
+5. **Finished:** agents that stopped, are not settled and ask nothing.
+6. **Settled** and **Everything that happened**, folded.
+
+**Weaver**, an octopus, shows the integrator. It sits in the topic's column
+where the work happens: joining branches, testing or landing. When that column
+is narrow it stays in the banner, and a small copy marks the place.
+
+Only three things loop: dashes along a working agent's line, a ring around
+what asks the user, and Weaver's action. All loops stop when contact is lost,
+T3 is silent, or the system asks for reduced motion.
+
+`asks` never sets `needsYou`: that field also holds back wake-ups, so an
+integrator that ends with a question would never be woken again. Running
+commands are recorded in `doing.json`, by process.
 
 Solid means done, tinted means in progress, outlined means still to come.
 Cream (black in light mode) is only used for what needs the user, red only
-for conflicts. Movement shows a change (work joining, tests passing, a topic
-landing) and stops when the system asks for reduced motion.
+for conflicts and for a stopped integrator. Other movement shows a change
+(work joining, tests passing, a topic landing).
 
 | Action | Effect |
 |---|---|
@@ -313,8 +332,8 @@ the integrator only for quick checks, commits on their own branch, merging
    knows the policy within 2 minutes.
 2. A textual conflict between two worktrees is shown within 60 s of the edit
    that causes it, including uncommitted edits.
-3. The page answers "who does what, and does anything need me?" within 5 s of
-   looking, checked with the user on 5 live worktrees.
+3. The page answers "who does what, and does anything need me?" within 3 s of
+   looking, without a click, checked with the user on 5 live worktrees.
 4. In the rehearsal, the planned conflict is resolved without the user, and
    the 2 topics produce 2 separate PRs.
 5. In the rehearsal, the full suite runs at most once per batch plus once per

@@ -157,10 +157,13 @@ function rebuild(node, content, build) {
 
 const titleOf = (a) => a.title || a.worktree?.branch || a.worktree?.path.split("/").pop() || "Untitled";
 const providerOf = (a) => (/claude/i.test(a.provider) ? "Claude" : /cursor/i.test(a.provider) ? "Cursor" : /codex/i.test(a.provider) ? "Codex" : a.provider || "");
+// T3 knows of some questions; the others are only written at the end of a message.
+const wants = (a) => a.needsYou || a.asks !== "";
+const wish = (a) => (a.needsReason === "failed" ? REASON.failed : a.asks || REASON[a.needsReason] || "Needs you");
 const topicTitle = (id) => snapshot.plan.topics.find((t) => t.id === id)?.title || id;
 
 function groupOf(a) {
-  if (a.needsYou) return "needs";
+  if (wants(a)) return "needs";
   if (BUSY.has(a.status)) return "working";
   const own = a.worktree && !a.sharedCheckout;
   if (own && !a.settled && (a.worktree.files.length > 0 || a.worktree.ahead > 0 || a.worktree.error)) return "paused";
@@ -246,7 +249,7 @@ function buildModel() {
     });
   }
   const placed = new Set(topics.flatMap((t) => t.members.map((a) => a.id)));
-  const rest = snapshot.agents.filter((a) => !placed.has(a.id) && (!a.integrator || a.needsYou));
+  const rest = snapshot.agents.filter((a) => !placed.has(a.id) && (!a.integrator || wants(a)));
   // Busy agents refresh constantly; ordering them by age would make cards jump.
   const loose = rest.filter((a) => groupOf(a) !== "finished").sort((x, y) => titleOf(x).localeCompare(titleOf(y))).map(cardOf).sort((x, y) => order[x.mood] - order[y.mood]);
   const columns = [...topics];
@@ -257,11 +260,11 @@ function buildModel() {
       why: planner ? "The integrator gives them a topic once it knows what they change." : "No integrator is planning topics for this repo.",
     });
   }
-  const shown = new Set(topics.map((t) => t.id));
   return {
     columns, topics, loose,
-    finished: rest.filter((a) => groupOf(a) === "finished" && !a.integrator).sort((x, y) => (y.updatedAt || "").localeCompare(x.updatedAt || "")),
-    choices: snapshot.plan.decisions.filter((d) => !shown.has(d.topic)),
+    finished: rest.filter((a) => groupOf(a) === "finished" && !a.integrator && (a.settled || !a.threadId)).sort((x, y) => (y.updatedAt || "").localeCompare(x.updatedAt || "")),
+    // Stopped, not settled and without a question, also when its card is in a column.
+    done: snapshot.agents.filter((a) => a.threadId && !a.integrator && !a.settled && !wants(a) && !BUSY.has(a.status)).sort((x, y) => (y.updatedAt || "").localeCompare(x.updatedAt || "")),
   };
 }
 
@@ -284,7 +287,7 @@ function current() {
   const { columns } = model;
   const has = (test) => columns.find(test)?.id;
   if (columns.some((t) => t.id === picked)) return picked;
-  return has((t) => t.cards.some((c) => c.mood === "you") || unanswered(t.decisions).length) ?? has((t) => t.cards.some((c) => overlapsOf(c.a, true).length)) ?? has((t) => t.cards.some((c) => c.mood === "work")) ?? columns[0]?.id;
+  return has((t) => t.cards.some((c) => c.mood === "you") || unanswered(t.decisions).length) ?? has((t) => t.cards.some((c) => overlapsOf(c.a, true).length)) ?? has((t) => t.id === snapshot.glance.now.doing?.topic) ?? has((t) => t.cards.some((c) => c.mood === "work")) ?? columns[0]?.id;
 }
 
 const chosenOf = (t) => t.members.find((a) => a.id === open) || t.cards[0]?.a || t.members[0];
@@ -295,7 +298,7 @@ const stateOf = (a) => (a.threadId ? STATUS[a.status] || a.status || "Unknown" :
 
 function doing(a) {
   const who = providerOf(a);
-  if (a.needsYou) return [who, (REASON[a.needsReason] || "Needs you").replace(/\. Open.*/, "")];
+  if (wants(a)) return [wish(a)];
   if (a.status === "running" && a.activity) return [who, a.activity];
   const facts = !BUSY.has(a.status) && a.worktree && !a.sharedCheckout && (a.worktree.error ? "could not read its worktree" : a.worktree.files.length ? `${plural(a.worktree.files.length, "file")} changed` : "");
   return [who, stateOf(a).toLowerCase(), facts];
@@ -384,7 +387,7 @@ function choice(d) {
   return box;
 }
 
-const agentView = (a) => [a.id, a.title, a.status, a.needsYou, a.needsReason, a.activity, a.lastMessage, a.updatedAt, a.link, a.provider, a.model, a.settled, a.sharedCheckout, a.worktree && [a.worktree.path, a.worktree.branch, a.worktree.detached, a.worktree.ahead, a.worktree.behind, a.worktree.error, a.worktree.files], overlapsOf(a, true), overlapsOf(a, false)];
+const agentView = (a) => [a.id, a.title, a.status, a.needsYou, a.needsReason, a.asks, a.activity, a.lastMessage, a.updatedAt, a.link, a.provider, a.model, a.settled, a.sharedCheckout, a.worktree && [a.worktree.path, a.worktree.branch, a.worktree.detached, a.worktree.ahead, a.worktree.behind, a.worktree.error, a.worktree.files], overlapsOf(a, true), overlapsOf(a, false)];
 const aboutView = (a) => [agentView(a), snapshot.plan.summaries[a.id], snapshot.plan.subagents.filter((s) => s.parentId === a.id), snapshot.plan.topics.map((t) => [t.id, t.title, t.members.includes(a.id), runOf(t.id).state]), snapshot.controls.requests.filter((r) => r.agent === a.id), canAct()];
 
 function about(a) {
@@ -398,9 +401,9 @@ function fillAbout(box, a, inline) {
   const add = (...nodes) => box.append(...nodes.filter(Boolean));
   const hot = new Set(overlapsOf(a, true).flatMap((o) => o.files));
   if (!inline) {
-    add(el("h3", "", titleOf(a)), a.needsYou ? el("p", "dim", providerOf(a), stamp(waitingSince(a), "waited")) : el("p", "dim", [providerOf(a), stateOf(a).toLowerCase()].filter(Boolean).join(", ")));
+    add(el("h3", "", titleOf(a)), wants(a) ? el("p", "dim", providerOf(a), stamp(waitingSince(a), "waited")) : el("p", "dim", [providerOf(a), stateOf(a).toLowerCase()].filter(Boolean).join(", ")));
   }
-  if (a.needsYou) add(inline ? answer(a) : el("div", "answer", el("b", "", REASON[a.needsReason] || "Needs you"), answer(a)));
+  if (wants(a)) add(inline ? answer(a) : el("div", "answer", el("b", "", wish(a)), answer(a)));
   const summary = snapshot.plan.summaries[a.id];
   if (summary) {
     // A summary is written now and then; say so when it is old.
@@ -439,7 +442,7 @@ function fillAbout(box, a, inline) {
     add(el("p", "", [pausing && `You asked to ${pausing.kind} this agent.`, moving && (moving.topic ? `You moved it to “${topicTitle(moving.topic)}”.` : "You gave it a topic of its own."), uptake()].filter(Boolean).join(" ")));
   }
   const acts = el("div", "acts");
-  if (t3Link(a) && !a.needsYou) acts.append(link("Open in T3", a.link, `open ${a.id}`));
+  if (t3Link(a) && !wants(a)) acts.append(link("Open in T3", a.link, `open ${a.id}`));
   if (canAct() && w && !a.integrator) {
     const kind = groupOf(a) === "working" ? "pause" : a.status === "interrupted" ? "resume" : "";
     if (kind && pausing?.kind !== kind) acts.append(send(kind === "pause" ? "Pause" : "Resume", `pause ${a.id}`, { kind, agent: a.id }));
@@ -484,7 +487,7 @@ function updateColumn(c, t, mode) {
   const slim = mode === "slim", rail = mode === "rail", { rows } = c;
   c.mode = mode;
   c.topic = t;
-  c.node.className = `col ${mode}${t.loose ? " lo" : ""}`;
+  c.node.className = `col ${mode}${t.loose ? " lo" : ""}${c.roomy ? " roomy" : ""}`;
   c.node.style.setProperty("--hue", `var(--h${t.hue})`);
   c.node.setAttribute("aria-label", t.title);
 
@@ -517,7 +520,7 @@ function updateColumn(c, t, mode) {
   rebuild(rows.now, [mode, hhmm(Date.now())], () => el("span", "", `Now, ${hhmm(Date.now())}`));
 
   const inline = !rail && !slim && narrow() && t.members.find((a) => a.id === open);
-  rebuild(rows.body, [mode, narrow(), t.cards.map((x) => agentView(x.a)), t.decisions, t.decisions.map((d) => asked({ decision: d.id })?.option), uptake(), able, t.events, t.tests, run.conflict, tie, mode === "wide" && !narrow() ? chosenOf(t)?.id : open, inline && aboutView(inline)], () => {
+  rebuild(rows.body, [mode, narrow(), t.cards.map((x) => agentView(x.a)), unanswered(t.decisions).length, able, t.events, t.tests, run.conflict, tie, mode === "wide" && !narrow() ? chosenOf(t)?.id : open, inline && aboutView(inline)], () => {
     if (rail) {
       const b = button("", `topic ${t.id}`, () => choose(t.id), el("b", "", t.title));
       const calls = t.cards.filter((x) => x.mood === "you").length;
@@ -539,8 +542,7 @@ function bodyOf(t, mode) {
     const other = snapshot.agents.find((a) => a.id === w);
     out.push(el("li", "bump", el("b", "", "Resolving a conflict"), slim ? "" : `With ${other ? titleOf(other) : topicTitle(w) || "earlier work"}, in ${fileList(files)}`));
   }
-  if (!slim) out.push(...t.decisions.map(choice));
-  else if (unanswered(t.decisions).length) out.push(el("li", "choice", el("div", "", el("b", "", plural(unanswered(t.decisions).length, "choice")))));
+  if (unanswered(t.decisions).length) out.push(el("li", "choice", el("div", "", el("b", "", plural(unanswered(t.decisions).length, "choice")))));
   const cards = slim ? t.cards.slice(0, 4) : t.cards;
   out.push(...strands(t, mode, cards));
   if (cards.length < t.cards.length) out.push(el("li", "quiet", `and ${t.cards.length - cards.length} more`));
@@ -585,7 +587,10 @@ function renderColumns() {
     const c = cols.get(t.id);
     // Moving a node drops its focus, so only what is out of place moves.
     if (box.children[i] !== c.node) box.insertBefore(c.node, box.children[i] || null);
-    updateColumn(c, t, t.id === sel ? "wide" : tight ? "rail" : "slim");
+    const mode = t.id === sel ? "wide" : tight ? "rail" : "slim";
+    // Room for the integrator beside the branch, but not at the cost of the text.
+    c.roomy = !t.loose && mode === "wide" && !narrow() && width() - 48 - (tight ? 54 : 182) * (columns.length - 1) >= 860;
+    updateColumn(c, t, mode);
   });
   box.style.gridTemplateColumns = columns.map((t) => (t.id === sel ? `minmax(${narrow() ? phone() ? Math.max(224, Math.min(270, width() - 16 - 37 * (columns.length - 1))) : 270 : 500}px, 1fr)` : phone() ? "32px" : tight ? "44px" : "172px")).join(" ");
 }
@@ -612,7 +617,7 @@ function drawColumn(c) {
   out.replaceChildren();
   const o = node.getBoundingClientRect(), W = o.width;
   const at = (n) => { const r = n.getBoundingClientRect(); return { x: r.left - o.left, y: r.top - o.top, h: r.height, mid: (r.top + r.bottom) / 2 - o.top }; };
-  const hue = `var(--h${t.hue})`, bg = "var(--bg)", w = 11, x0 = rail ? W / 2 : 15;
+  const hue = `var(--h${t.hue})`, bg = "var(--bg)", w = 11, x0 = rail ? W / 2 : c.roomy ? 72 : 15;
   const yMain = at(rows.target).y + 7, yPr = at(rows.pr).y + 23, yTests = at(rows.tests).y + 23, yNow = at(rows.now).mid;
   const ahead = mode === "wide" && !narrow() ? at(rows.about).x : W;
   svg("rect", { x: 0, y: yMain, width: ahead, height: yNow - yMain, fill: mix("var(--ink)", 5, bg) }, out);
@@ -625,7 +630,7 @@ function drawColumn(c) {
     const solidFrom = t.joined.length > 0;
     const [, share] = t.tests ? testShare(t.run) : [];
     const top = t.stage === 4 ? yMain : t.stage === 3 ? yPr - (t.held ? 21 : 12) : t.stage === 2 ? yTests : t.stage === 1 ? yNow - (yNow - yTests) * share : yNow;
-    const step = Math.min(12, 30 / cards.length);
+    const step = c.roomy ? Math.min(18, 64 / cards.length) : Math.min(12, 30 / cards.length);
     if (!rail) cards.forEach((card, i) => {
       const r = at(card.n.firstElementChild), y = r.y + Math.min(25, r.h / 2), x = x0 + (cards.length - i) * step, ww = Math.min(7, thick(size(card.a), 0.6)), turn = Math.max(0, Math.min(10, r.x - x));
       const d = `M${r.x + 3} ${y}H${x + turn}Q${x} ${y} ${x} ${y - turn}V${yNow - 6}C${x} ${yNow - 26} ${x0} ${yNow - 10} ${x0} ${yNow - 34}`;
@@ -652,6 +657,7 @@ function drawColumn(c) {
   solid(out, `M${-gap} ${yMain}H${W + gap}`, 10, "var(--ink)");
   solid(out, `M${-gap} ${yNow}H${W + gap}`, 2, "var(--ink)");
   c.mainAt = yMain;
+  c.at = { x: x0, main: yMain, tests: yTests, now: yNow };
 }
 
 const STEPS = [10, 15, 30, 60, 120, 180, 240, 360].map((m) => m * MIN);
@@ -714,7 +720,7 @@ function drawMap() {
     people.forEach((a, j) => {
       const w = widths[j], own = y + (j - (people.length - 1) / 2) * lanes, shared = y + off + w / 2, x = X(msOf(a.startedAt) || t0);
       off += w + 1;
-      const end = t.landed ? X(msOf(t.run.landedAt)) : xNow, isIn = t.joined.includes(a), needs = a.needsYou;
+      const end = t.landed ? X(msOf(t.run.landedAt)) : xNow, isIn = t.joined.includes(a), needs = wants(a);
       const join = isIn && t.events.find((e) => e.joined && e.agent === a.id)?.at;
       const xj = join ? Math.min(X(msOf(join)), end - 12) : 0;
       const color = needs ? "var(--you)" : isIn ? hue : mix(hue, 48, "var(--ground)");
@@ -747,6 +753,7 @@ function draw() {
   if (!snapshot || !width()) return;
   drawMap();
   for (const c of cols.values()) drawColumn(c);
+  placeWho();
 }
 
 // ---- motion: only what changed moves, and it moves the way the work went
@@ -825,7 +832,7 @@ function fly(was, c) {
   ghost.style.setProperty("--hue", c.node.style.getPropertyValue("--hue"));
   Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, transformOrigin: "0 0" });
   document.body.append(ghost);
-  const dx = to.left + 9 - r.left, dy = to.top + c.rows.now.offsetTop + 15 - r.top;
+  const dx = to.left + c.at.x - 6 - r.left, dy = to.top + c.rows.now.offsetTop + 15 - r.top;
   ghost.animate([
     { transform: "none", opacity: 1, clipPath: "inset(0 round 9px)" },
     { transform: `translate(${dx}px, ${dy}px) scale(.05, .16)`, opacity: 0.9, clipPath: "inset(0 round 60px)" },
@@ -834,7 +841,7 @@ function fly(was, c) {
 
 // The one big moment: the branch reaches main, and main takes its colour for a second.
 function land(c) {
-  const box = $("cols"), wash = el("div", "wash"), x = c.node.offsetLeft + 15;
+  const box = $("cols"), wash = el("div", "wash"), x = c.node.offsetLeft + c.at.x;
   wash.style.background = c.node.style.getPropertyValue("--hue");
   Object.assign(wash.style, { left: "0", top: `${c.node.offsetTop + c.mainAt - 6}px`, width: `${box.scrollWidth}px` });
   box.style.position = "relative";
@@ -871,26 +878,147 @@ function reveal(topic) {
   if (node.getBoundingClientRect().top > innerHeight - 160) node.scrollIntoView({ block: "start", behavior: lively() ? "smooth" : "auto" });
 }
 
-function renderSay() {
-  const calls = snapshot.agents.filter((a) => a.needsYou).sort((x, y) => (waitingSince(x) || "").localeCompare(waitingSince(y) || ""));
-  const open = unanswered(snapshot.plan.decisions);
-  const busy = snapshot.agents.filter((a) => BUSY.has(a.status) && !a.needsYou && !a.integrator).length;
-  const columnOf = (a) => model.columns.find((t) => t.members.some((m) => m.id === a.id))?.id;
-  const who = (a) => button("", `say ${a.id}`, () => choose(columnOf(a), a.id), titleOf(a));
-  rebuild($("say"), [calls.map((a) => [a.id, a.title, a.needsReason, waitingSince(a), columnOf(a)]), open, busy], () => {
-    const out = [];
-    if (calls.length === 1) out.push(who(calls[0]), ...(calls[0].needsReason === "failed" ? [" failed and waits for you"] : [stamp(waitingSince(calls[0]), "waited")]), ". ");
-    else if (calls.length === 2) out.push(who(calls[0]), " and ", who(calls[1]), " wait for you. ");
-    else if (calls.length) out.push(`${calls.length} agents wait for you, `, who(calls[0]), " the longest. ");
-    if (open.length === 1) {
-      const t = model.topics.find((x) => x.id === open[0].topic);
-      out.push("One choice to make", ...(t ? [" on ", button("", `say ${t.id}`, () => choose(t.id), t.title)] : []), ".");
-    } else if (open.length) out.push(`${open.length} choices to make.`);
-    if (!out.length) out.push("Nothing needs you. ", busy ? `${plural(busy, "agent")} ${busy === 1 ? "is" : "are"} working.` : "No agent is running.");
-    return out;
+// ---- the glance: what the integrator does, and who asks
+
+const strong = (text) => el("b", "", text);
+const agentName = (id) => { const a = snapshot.agents.find((x) => x.id === id); return a ? titleOf(a) : "an agent"; };
+const VERB = { merge: "Merging ", sync: "Sharing the work of ", test: "Testing ", blame: "Finding what broke ", land: "Landing " };
+const STEP = { queue: "waits for another test run, ", push: "opens the pull request, ", checks: "waits for the checks, ", merge: "merges the pull request, " };
+const STOPPED = { t3: "T3 Code is not answering", missing: "its thread is gone", settled: "its thread is settled" };
+const NEWS = { request: ["click", "of yours"], worktree: ["new worktree"], untold: ["agent", "to inform"], conflict: ["new conflict"], finished: ["finished agent"], late: ["agent", "to remind"] };
+
+function blockText(b) {
+  const t = strong(topicTitle(b.topic));
+  switch (b.kind) {
+    case "you": return [t, " waits for your answer"];
+    case "hold": return [t, " is on hold until you release it"];
+    case "conflict": return [t, ` has a conflict in ${base(b.files[0] || "a file")}, the integrator resolves it`];
+    case "failed": return [t, " has failing tests"];
+    case "uncommitted": return [t, " waits until ", strong(agentName(b.agent)), " has committed"];
+    case "after": return [t, " waits until ", strong(topicTitle(b.after)), " has landed"];
+    default: return [t, " has a pull request that is not merged yet"];
+  }
+}
+
+function nowText({ kind, reason, doing, news, count }, first) {
+  const soft = (...text) => el("span", "", " ", ...text);
+  if (lost) return ["Stopped", soft("no contact with the integrator")];
+  if (kind === "stopped") return ["Stopped", soft(STOPPED[reason])];
+  if (kind === "you") return ["Waiting for your answer"];
+  if (kind === "command") {
+    const usual = doing.command === "test" && !doing.step && testShare({ testing: doing.at })[0];
+    return [VERB[doing.command], strong(topicTitle(doing.topic)), soft(STEP[doing.step] || "", stamp(doing.at, "ran"), usual ? ` of about ${usual < 90 ? `${usual} s` : `${Math.round(usual / 60)} min`}` : "")];
+  }
+  if (kind === "thinking") return ["Thinking", soft(snapshot.agents.find((a) => a.integrator)?.activity || "")];
+  if (kind === "soon") return ["Starting in a moment", soft(Object.keys(NEWS).filter((k) => news[k]).map((k) => [plural(news[k], NEWS[k][0]), NEWS[k][1]].filter(Boolean).join(" ")).join(", "))];
+  const why = { you: ["it asked you something"], blocked: first && blockText(first), working: [`${plural(count, "agent")} still working`] }[reason];
+  return ["Idle", soft(...(why || ["nothing to do"]))];
+}
+
+function nextText({ action, topic, agent }) {
+  const t = strong(topicTitle(topic));
+  if (action === "wait") return ["Next: when ", strong(agentName(agent)), " finishes, go on with ", t];
+  return [`Next: ${action === "merge" ? "merge new work into" : action} `, t];
+}
+
+function icon(...paths) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  node.setAttribute("viewBox", "0 0 40 40");
+  node.setAttribute("aria-hidden", "true");
+  for (const d of paths) svg("path", { d }, node);
+  return node;
+}
+
+function renderGlance() {
+  const { now, next, blocked } = snapshot.glance, stop = lost || now.kind === "stopped";
+  const shown = blocked.slice(0, 3);
+  const names = [...snapshot.plan.topics.map((t) => t.title), ...snapshot.agents.map((a) => a.title)];
+  rebuild($("now"), [lost, now, names, blocked[0], now.kind === "thinking" && snapshot.agents.find((a) => a.integrator)?.activity], () => nowText(now, blocked[0]));
+  rebuild($("then"), [stop, next, blocked, names], () => (stop ? [] : [
+    next && el("p", "", icon("M6 20H34M22 8L34 20L22 32"), el("span", "", ...nextText(next))),
+    // An idle integrator already says the first one.
+    ...shown.filter((b) => !(now.reason === "blocked" && b === shown[0])).map((b) => el("p", "", icon("M20 5A15 15 0 1 0 20 35A15 15 0 1 0 20 5", "M10 30L30 10"), el("span", "", ...blockText(b)))),
+    blocked.length > shown.length && el("p", "", `and ${blocked.length - shown.length} more`),
+  ]));
+}
+
+function renderAsks() {
+  const box = $("asks"), calls = snapshot.agents.filter(wants).sort((x, y) => (waitingSince(x) || "").localeCompare(waitingSince(y) || ""));
+  const { decisions } = snapshot.plan, columnOf = (a) => model.columns.find((t) => t.members.some((m) => m.id === a.id));
+  rebuild(box, [calls.map((a) => [a.id, titleOf(a), wish(a), waitingSince(a), a.link, columnOf(a)?.title]), decisions, decisions.map((d) => asked({ decision: d.id })?.option), canAct(), uptake()], () => {
+    const rows = calls.map((a) => {
+      const col = columnOf(a);
+      const name = col ? button("", `say ${a.id}`, () => choose(col.id, a.id), titleOf(a)) : el("span", "", titleOf(a));
+      const li = el("li", "ask", icon("M4 9Q4 4 9 4H31Q36 4 36 9V25Q36 30 31 30H19L10 37V30H9Q4 30 4 25Z", "M15.5 14Q16 10 20 10T24.5 14Q24.5 17 20 18.500", "M20 24.2V24.3"), el("div", "", strong(wish(a)), el("p", "", a.integrator ? "The integrator" : name, col && !col.loose ? `, ${col.title}` : "")), stamp(waitingSince(a), "ago"), answer(a));
+      li.dataset.flip = `ask ${a.id}`;
+      return li;
+    });
+    return [...decisions.map(choice), ...rows, !rows.length && !decisions.length && el("li", "calm", "Nothing needs you.")];
   });
-  const n = calls.length + open.length;
+  const n = calls.length + unanswered(decisions).length;
+  box.toggleAttribute("data-many", calls.length + decisions.length > 3);
   document.title = `${n ? `(${n}) ` : ""}${snapshot.repo.split("/").pop()} integrator`;
+}
+
+function renderDone() {
+  const { done } = model, shown = done.slice(0, 5), columnOf = (a) => model.columns.find((t) => t.members.some((m) => m.id === a.id))?.id;
+  $("done").hidden = done.length === 0;
+  rebuild($("done").querySelector("ul"), [shown.map((a) => [a.id, titleOf(a), a.updatedAt, a.link, columnOf(a)]), done.length], () => [
+    ...shown.map((a) => {
+      const col = columnOf(a);
+      const name = col ? button("", `done ${a.id}`, () => choose(col, a.id), titleOf(a)) : t3Link(a) ? Object.assign(link(titleOf(a), a.link, `done ${a.id}`), { className: "" }) : strong(titleOf(a));
+      return el("li", "", name, " ", stamp(a.updatedAt, "ago"));
+    }),
+    done.length > shown.length && el("li", "", `and ${done.length - shown.length} more`),
+  ]);
+}
+
+// ---- the integrator itself: an octopus that sits where the work is
+
+const line = (d, cls) => ["path", { d, class: cls || "" }];
+const disc = (cx, cy, r, cls) => ["circle", { cx, cy, r, class: cls }];
+const group = (attrs, ...parts) => ["g", attrs, ...parts];
+const HEAD = line("M-24 8V-12A24 24 0 0 1 24 -12V8Q24 15 17 15H-17Q-24 15 -24 8Z", "skin");
+const EYES = (y) => [disc(-9, y, 4.5, "dark"), disc(9, y, 4.5, "dark")];
+const POSES = {
+  merge: [line("M-47 49Q-45 24 -31 10", "yarn"), line("M47 49Q45 24 31 10", "yarn"), group({ class: "tug" }, line("M-18 12Q-30 20 -31 8")), group({ class: "tug back" }, line("M18 12Q30 20 31 8")), HEAD, ...EYES(-3), line("M-9 16Q-10 26 -5 32M9 16Q10 26 5 32")],
+  test: [line("M-14 16Q-18 28 -26 30M-2 16V32M10 16Q12 27 18 32"), HEAD, disc(-8, -6, 4.5, "dark"), line("M5 -6H13", "face"), group({ class: "scan" }, line("M18 14Q34 20 33 10"), disc(33, -3, 13, "lens"), line("M26 -3H40"))],
+  land: [...[0, 1, 2].map((i) => line("M-12 43L0 32L12 43", `rise r${i}`)), group({ class: "push" }, line("M-18 0Q-34 -10 -26 -35M18 0Q34 -10 26 -35"), HEAD, ...EYES(-14), line("M-6 3H6", "face"), ["rect", { x: -36, y: -49, width: 72, height: 13, rx: 4, class: "skin" }])],
+  think: [line("M-14 16Q-24 22 -16 29M0 16Q-6 25 2 31M14 16Q24 22 16 29"), HEAD, disc(-9, -9, 8, "pale"), disc(9, -9, 8, "pale"), group({ class: "look" }, disc(-9, -9, 3.8, "ink"), disc(9, -9, 3.8, "ink")), group({ class: "turn" }, disc(0, -46, 4.5, "ink"), disc(41, 23, 4.5, "ink"), disc(-41, 23, 4.5, "ink"))],
+  idle: [group({ transform: "translate(0 12)" }, line("M-18 13Q-30 22 -40 20M18 13Q30 22 40 20M-7 15Q-10 22 -18 22M7 15Q10 22 18 22"), HEAD, line("M-14 -5q5 5 10 0M4 -5q5 5 10 0", "face"))],
+  stopped: [group({ transform: "rotate(-14) translate(0 6)" }, line("M-16 15L-22 34M-5 16L-7 36M7 16L8 36M17 15L24 32"), HEAD, line("M-13 -13l8 8m0 -8l-8 8M5 -13l8 8m0 -8l-8 8", "face"))],
+};
+const POSE = { merge: "merge", sync: "merge", test: "test", blame: "test", land: "land" };
+const paint = (parts, parent) => parts.forEach(([tag, attrs, ...inner]) => paint(inner, svg(tag, attrs, parent)));
+
+// Weaver sits in the column of the topic. A narrow column only has room for a small copy, so the big one stays in the banner.
+function placeWho() {
+  const { kind, doing } = snapshot.glance.now;
+  const pose = lost || kind === "stopped" ? "stopped" : kind === "command" ? POSE[doing.command] : kind === "thinking" || kind === "soon" ? "think" : "idle";
+  const c = POSE[doing?.command] === pose && cols.get(doing.topic), far = Boolean(c?.at && !c.roomy);
+  seat($("who"), pose, c, !far);
+  $("mark").hidden = !far;
+  if (far) seat($("mark"), pose, c, true);
+  else $("mark").classList.remove("placed");
+}
+
+function seat(who, pose, c, inside) {
+  if (who.dataset.pose !== pose) {
+    who.dataset.pose = pose;
+    who.replaceChildren();
+    paint(POSES[pose], svg("svg", { viewBox: "-50 -50 100 100" }, who));
+  }
+  inside = inside && c?.at;
+  const at = (inside ? c.node : $("dock")).getBoundingClientRect(), page = document.body.getBoundingClientRect();
+  let x = at.left + at.width / 2, y = at.top + at.height / 2, scale = at.width / 132;
+  if (inside) {
+    scale = c.roomy ? 1 : 0.42;
+    x = at.left + c.at.x;
+    y = at.top + { merge: c.at.now + 14, test: c.at.tests, land: c.at.main + 6 + 65 * scale }[pose];
+  }
+  who.style.setProperty("--hue", c ? `var(--h${c.topic.hue})` : "var(--h0)");
+  who.style.transform = `translate(${x - page.left - 66}px, ${y - page.top - 66}px) scale(${scale})`;
+  if (!who.classList.contains("placed")) requestAnimationFrame(() => who.classList.add("placed"));
 }
 
 function renderHealth() {
@@ -902,17 +1030,18 @@ function renderHealth() {
     notice = `T3 Code is not answering.${since} Check that T3 Code is running.`;
   }
   setText($("notice"), notice);
-  const self = snapshot?.agents.find((a) => a.integrator);
-  const planning = self && BUSY.has(self.status) && !self.needsYou;
-  setText($("live"), lost ? "offline" : snapshot?.t3Error ? "outdated" : planning ? "live, planning" : snapshot ? "live" : "connecting");
+  setText($("live"), lost ? "offline" : snapshot?.t3Error ? "outdated" : snapshot ? "live" : "connecting");
   $("live").toggleAttribute("data-old", !snapshot || Boolean(snapshot.t3Error));
   document.body.toggleAttribute("data-lost", lost);
+  // A page that knows nothing new must not look alive.
+  document.body.toggleAttribute("data-frozen", lost || Boolean(snapshot?.t3Error));
+  if (lost && snapshot) { renderGlance(); placeWho(); }
 }
 
 function renderFolds() {
   const { finished } = model, box = $("finished");
   box.hidden = finished.length === 0;
-  setText(box.querySelector("summary"), `Finished (${finished.length})`);
+  setText(box.querySelector("summary"), `Settled (${finished.length})`);
   // Hundreds of them can pile up; build them when asked for.
   const shown = box.open ? finished : [];
   rebuild(box.querySelector("ul"), [shown.map(agentView), open, narrow(), shown.some((a) => a.id === open) && aboutView(shown.find((a) => a.id === open))], () => shown.map((a) => card({ a, mood: "idle" }, { id: "", members: [] }, "list")));
@@ -930,9 +1059,9 @@ function render() {
   setText($("repo"), snapshot.repo);
   setText($("predict"), snapshot.predictError ? "Some worktrees could not be compared, so conflicts may be missing." : "");
   $("predict").title = snapshot.predictError;
-  renderSay();
-  rebuild($("choices"), [model.choices, model.choices.map((d) => asked({ decision: d.id })?.option), canAct(), uptake()], () => model.choices.map(choice));
-  $("choices").hidden = model.choices.length === 0;
+  renderGlance();
+  renderAsks();
+  renderDone();
   renderColumns();
   setText($("empty"), model.columns.length ? "" : snapshot.t3SeenAt || snapshot.t3Error ? "No agent is at work. Start one in T3 Code, and it shows up here." : "");
   renderFolds();
@@ -970,7 +1099,7 @@ let seenWidth = 0;
 new ResizeObserver(() => {
   if (!snapshot) return;
   if (width() !== seenWidth) { seenWidth = width(); document.documentElement.toggleAttribute("data-swap", true); render(); document.documentElement.removeAttribute("data-swap"); }
-  else for (const c of cols.values()) drawColumn(c); // a font or a long text changed the height
+  else { for (const c of cols.values()) drawColumn(c); placeWho(); } // a font or a long text changed the height
 }).observe(document.body);
 
 let minute = 0;

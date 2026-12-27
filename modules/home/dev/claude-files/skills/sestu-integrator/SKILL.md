@@ -81,7 +81,7 @@ A finished agent with uncommitted work: send it the same message with `mode: "au
 
 Never put the path of the main checkout in a message: agents have gone to work there. Every message to an agent starts with "Message from the integrator"; the user's rules let agents follow it only for quick checks, commits on their own branch, merging `integration/*`, and fixing their own test failures.
 
- Never message a thread that `needsYou`: it would take the message as its answer.
+ Never message a thread that `needsYou`: it would take the message as its answer. The same goes for one with a text in `asks`, the question its last message ends with: your message would push the question away before the user saw it. One exception: when it only asks whether to commit, send it the policy message.
 
 ## Merge
 

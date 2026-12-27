@@ -12,16 +12,18 @@
 </head>
 <body>
 <header>
-  <h1 id="say" role="status">Reading agents and worktrees</h1>
+  <div id="dock"></div>
+  <div id="glance"><h1 id="now">Reading agents and worktrees</h1><div id="then"></div></div>
   <p><span id="repo"></span> <span id="live" role="status">Connecting</span></p>
 </header>
 <p id="notice" class="notice" role="alert" hidden></p>
 <p id="predict" class="notice minor" hidden></p>
 <main id="main" aria-busy="true">
-  <ul id="choices" hidden></ul>
+  <ul id="asks" aria-label="Asks you" aria-live="polite"></ul>
   <nav id="map" aria-label="Topics" hidden><svg aria-hidden="true"></svg><div></div></nav>
   <div id="cols" hidden></div>
   <p id="empty" hidden></p>
+  <section id="done" class="fold" hidden><h2>Finished</h2><ul></ul></section>
   <details id="finished" class="fold" hidden>
     <summary></summary>
     <ul class="strands"></ul>
@@ -32,6 +34,8 @@
   </details>
   <div id="loading" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 </main>
+<div id="who" class="who" aria-hidden="true"></div>
+<div id="mark" class="who" aria-hidden="true" hidden></div>
 <p id="toast" role="alert" hidden></p>
 <noscript><p>This page needs JavaScript to show live data.</p></noscript>
 </body>

@@ -91,6 +91,20 @@ func (e *Env) event(kind, topic, agent, text string) {
 	_ = state.AppendEvents(filepath.Join(e.Dir, "events.jsonl"), []state.Event{{At: time.Now(), Kind: kind, Topic: topic, AgentID: agent, Title: title, Text: text}})
 }
 
+// doing records what this process does for the page, until done is called. Like the history,
+// it is a courtesy: a failure must not stop the work.
+func (e *Env) doing(command, topic, first string) (step func(string), done func()) {
+	d := state.Doing{Command: command, Topic: topic, At: time.Now()}
+	step = func(name string) {
+		d.Step = name
+		_ = state.EditDoing(e.Dir, func(m map[int]state.Doing) { m[os.Getpid()] = d })
+	}
+	step(first)
+	return step, func() {
+		_ = state.EditDoing(e.Dir, func(m map[int]state.Doing) { delete(m, os.Getpid()) })
+	}
+}
+
 // branchOf is the topic's integration branch, also for a topic with a single worktree.
 func branchOf(t state.Topic) (string, error) {
 	if t.Branch == "" {
