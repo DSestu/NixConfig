@@ -387,16 +387,16 @@ func (w *Watcher) publish(ctx context.Context) {
 	next := prev
 	next.GeneratedAt = time.Time{}
 	next.T3SeenAt, next.T3Error = w.seenAt, w.t3Error
-	next.Agents = state.Join(w.joinInput(), w.worktrees)
-	for i := range next.Agents {
-		next.Agents[i].Integrator = w.cfg.Thread != "" && next.Agents[i].ThreadID == w.cfg.Thread
-	}
-	w.predict(ctx, &next)
 	if plan, err := state.ReadPlan(filepath.Join(w.cfg.StateDir, "plan.json")); err != nil {
 		log.Print(err)
 	} else {
 		next.Plan = plan
 	}
+	next.Agents = state.Join(w.joinInput(), w.worktrees, next.Plan.Worktrees)
+	for i := range next.Agents {
+		next.Agents[i].Integrator = w.cfg.Thread != "" && next.Agents[i].ThreadID == w.cfg.Thread
+	}
+	w.predict(ctx, &next)
 	w.readRuns(ctx, &next)
 	if ctx.Err() != nil {
 		return

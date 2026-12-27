@@ -203,7 +203,7 @@ program and keeps the state. Starting again resumes from it.
 integrator start --thread <id> [--repo <path>] [--port <n>] [--tailscale]
 integrator status [--json]    # exit 0 active, 1 inactive
 integrator state [--brief]    # full state, or only what planning needs
-integrator update < patch     # agent records topics, summaries, subagents, decisions
+integrator update < patch     # agent records topics, summaries, subagents, decisions, worktrees
 integrator settings [--test <cmd>] [--quick <text>]   # confirmed once by the user
 integrator policy [--told <ids>]      # message for the agents, and who got it
 integrator merge <topic>              # target, then each member, in order

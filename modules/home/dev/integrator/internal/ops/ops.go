@@ -67,6 +67,10 @@ func (e *Env) topic(id string) (state.Topic, error) {
 func (e *Env) agent(id string) (state.Agent, error) {
 	for _, a := range e.Snap.Agents {
 		if a.ID == id {
+			// The snapshot can be older than the plan: never merge the worktree T3 knows instead.
+			if own := e.Plan.Worktrees[id]; own != "" && (a.Worktree == nil || a.Worktree.Path != own) {
+				return a, fmt.Errorf("agent %q: its worktree %s is not in the last refresh: try again in a few seconds, or correct \"worktrees\" in the plan if it is gone", id, own)
+			}
 			if a.Worktree == nil || a.SharedCheckout {
 				return a, fmt.Errorf("agent %q has no worktree of its own", id)
 			}

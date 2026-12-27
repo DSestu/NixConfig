@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -199,6 +200,20 @@ func TestClicked(t *testing.T) {
 		}
 	default:
 		t.Error("the page has to wait for the next refresh")
+	}
+}
+
+func TestClaimedWorktree(t *testing.T) {
+	f, dir := newFake(1), t.TempDir()
+	plan := state.EmptyPlan()
+	plan.Worktrees["0"] = "/w/bad"
+	if err := state.WriteJSON(filepath.Join(dir, "plan.json"), plan); err != nil {
+		t.Fatal(err)
+	}
+	w := f.watcher(t, dir)
+	f.tick(w)
+	if a := w.Current().Agents; len(a) != 2 || a[0].Worktree.Path != "/w/bad" || a[1].ID != "worktree:/w/a" {
+		t.Errorf("%+v", a)
 	}
 }
 

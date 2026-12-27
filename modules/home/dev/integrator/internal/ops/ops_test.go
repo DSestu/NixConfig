@@ -252,6 +252,12 @@ func TestMergeRefuses(t *testing.T) {
 	f.Plan.Topics[1].Members = []string{"b"}
 	_, err = f.fresh().Merge(ctx, "one")
 	refused(t, err, "left the topic")
+
+	// The agent's own worktree is linked, but the last refresh still has T3's.
+	f.Plan.Topics[1].Members = []string{"a", "b"}
+	f.Plan.Worktrees["b"] = "/w/own"
+	_, err = f.fresh().Merge(ctx, "one")
+	refused(t, err, "not in the last refresh")
 }
 
 func TestTestOncePerCode(t *testing.T) {

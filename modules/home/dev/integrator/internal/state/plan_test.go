@@ -68,6 +68,58 @@ func TestApply(t *testing.T) {
 	}
 }
 
+func TestApplyWorktrees(t *testing.T) {
+	tree := func(path string) *git.Worktree { return &git.Worktree{Path: path} }
+	s := Snapshot{Agents: []Agent{
+		{ID: "t", Worktree: tree("/w/t3")}, {ID: "u", SharedCheckout: true, Worktree: tree("/r")}, {ID: "worktree:/w/own", Worktree: tree("/w/own")},
+	}}
+	s.Controls.Holds = map[string]bool{"one": true} // a new name for the same work is no change
+	p := EmptyPlan()
+	p.Topics = []Topic{{ID: "one", Title: "T", Target: "main", Members: []string{"worktree:/w/own"}}}
+	apply := func(p Plan, in string) (Plan, error) {
+		p, _, err := p.Apply(strings.NewReader(in), s, time.Now())
+		return p, err
+	}
+	topics := func(members string) string {
+		return `"topics":[{"id":"one","title":"T","target":"main","members":[` + members + `]}]`
+	}
+	for _, in := range []string{`{"worktrees":{"t":"/w/own"}}`, `{"worktrees":{"t":"/w/own"},` + topics(`"worktree:/w/own"`) + `}`, `{"worktrees":{"t":"/w/own"},` + topics(`"t"`) + `}`} {
+		next, err := apply(p, in)
+		if err != nil || next.Worktrees["t"] != "/w/own" || !reflect.DeepEqual(next.Topics[0].Members, []string{"t"}) {
+			t.Errorf("%s: %+v, %v", in, next, err)
+		}
+		if p.Topics[0].Members[0] != "worktree:/w/own" {
+			t.Fatal("the old plan was changed")
+		}
+		if next, err = apply(next, `{"worktrees":{"t":null}}`); err != nil || len(next.Worktrees) != 0 {
+			t.Errorf("not removed: %+v, %v", next, err)
+		}
+	}
+	both := p
+	both.Topics = append(both.Topics, Topic{ID: "two", Title: "T", Target: "main", Members: []string{"t"}})
+	taken := p
+	taken.Worktrees = map[string]string{"t": "/w/own"}
+	for _, tc := range []struct {
+		plan     Plan
+		in, want string
+	}{
+		{p, `{"worktrees":{"9":"/w/own"}}`, "listed thread"},
+		{p, `{"worktrees":{"worktree:/w/own":"/w/t3"}}`, "listed thread"},
+		{p, `{"worktrees":{"t":"/gone"}}`, "listed worktree"},
+		{p, `{"worktrees":{"t":"/r"}}`, "main checkout"},
+		{taken, `{"worktrees":{"u":"/w/own"}}`, "already the one of"},
+		{both, `{"worktrees":{"t":"/w/own"}}`, `is in "one" and "two"`},
+	} {
+		if _, err := apply(tc.plan, tc.in); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.in, err, tc.want)
+		}
+	}
+	// The same patch can resolve that.
+	if next, err := apply(both, `{"worktrees":{"t":"/w/own"},`+topics(`"t"`)+`}`); err != nil || len(next.Topics) != 1 {
+		t.Errorf("%+v, %v", next, err)
+	}
+}
+
 func TestConflictEvents(t *testing.T) {
 	s := Snapshot{Root: "/r", Agents: []Agent{{ID: "1", Title: "One", Worktree: &git.Worktree{Path: "/w/a"}}}}
 	hit := s

@@ -26,17 +26,20 @@ func TestJoin(t *testing.T) {
 		name    string
 		threads []Thread
 		trees   []git.Worktree
+		claims  map[string]string
 		want    string // id:worktree path:shared
 	}{
-		{"thread without worktree uses the main checkout", []Thread{thread("t", "")}, wts[:1], "t:/r:true"},
-		{"worktree without thread", nil, wts, "worktree:/w/a:/w/a:false"},
-		{"two threads in one worktree", []Thread{thread("t", "/w/a"), thread("u", "/w/a")}, wts, "t:/w/a:false u:/w/a:false"},
-		{"unknown worktree", []Thread{thread("t", "/gone")}, wts[:1], "t::false"},
-		{"never shown", []Thread{unshown}, wts[:1], "new::false"},
-		{"nothing", nil, nil, ""},
+		{"thread without worktree uses the main checkout", []Thread{thread("t", "")}, wts[:1], nil, "t:/r:true"},
+		{"worktree without thread", nil, wts, nil, "worktree:/w/a:/w/a:false"},
+		{"two threads in one worktree", []Thread{thread("t", "/w/a"), thread("u", "/w/a")}, wts, nil, "t:/w/a:false u:/w/a:false"},
+		{"unknown worktree", []Thread{thread("t", "/gone")}, wts[:1], nil, "t::false"},
+		{"never shown", []Thread{unshown}, wts[:1], nil, "new::false"},
+		{"works in a worktree it made itself", []Thread{thread("t", "")}, wts, map[string]string{"t": "/w/a"}, "t:/w/a:false"},
+		{"that worktree is gone", []Thread{thread("t", "")}, wts[:1], map[string]string{"t": "/w/a"}, "t:/r:true"},
+		{"nothing", nil, nil, nil, ""},
 	} {
 		var got []string
-		agents := Join(tc.threads, tc.trees)
+		agents := Join(tc.threads, tc.trees, tc.claims)
 		for _, a := range agents {
 			path := ""
 			if a.Worktree != nil {
@@ -66,7 +69,7 @@ func TestNeedsYou(t *testing.T) {
 		th := thread("t", "")
 		th.WaitingForInput, th.Settled, th.Status = tc.waiting, tc.settled, tc.status
 		th.Detail.PendingRequestCount, th.Detail.Archived = tc.pending, tc.archived
-		a := Join([]Thread{th}, wts)[0]
+		a := Join([]Thread{th}, wts, nil)[0]
 		if a.NeedsReason != tc.want || a.NeedsYou != (tc.want != "") {
 			t.Errorf("%+v: %q %v", tc, a.NeedsReason, a.NeedsYou)
 		}
@@ -92,7 +95,7 @@ func TestActivity(t *testing.T) {
 func TestDiff(t *testing.T) {
 	seen := time.Unix(1, 0)
 	snap := func(threads ...Thread) Snapshot {
-		return Snapshot{Root: "/r", T3SeenAt: &seen, Agents: Join(threads, wts)}
+		return Snapshot{Root: "/r", T3SeenAt: &seen, Agents: Join(threads, wts, nil)}
 	}
 	kinds := func(a, b Snapshot) string {
 		var k []string

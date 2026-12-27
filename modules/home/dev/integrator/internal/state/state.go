@@ -102,8 +102,12 @@ type Thread struct {
 	LastMessage string
 }
 
-// Join builds the agents. worktrees[0] is the main checkout.
-func Join(threads []Thread, worktrees []git.Worktree) []Agent {
+// orphan starts the id of a worktree without a thread.
+const orphan = "worktree:"
+
+// Join builds the agents. worktrees[0] is the main checkout. claims holds, by thread id, the
+// worktree an agent really works in when it made one that T3 does not know.
+func Join(threads []Thread, worktrees []git.Worktree, claims map[string]string) []Agent {
 	byPath := map[string]*git.Worktree{}
 	for i := range worktrees {
 		byPath[worktrees[i].Path] = &worktrees[i]
@@ -134,6 +138,9 @@ func Join(threads []Thread, worktrees []git.Worktree) []Agent {
 			if path == "" {
 				path = worktrees[0].Path
 			}
+			if own := claims[t.ThreadID]; byPath[own] != nil {
+				path = own
+			}
 			a.SharedCheckout = path == worktrees[0].Path
 			a.Worktree = byPath[path]
 			used[path] = true
@@ -142,7 +149,7 @@ func Join(threads []Thread, worktrees []git.Worktree) []Agent {
 	}
 	for i := 1; i < len(worktrees); i++ {
 		if w := &worktrees[i]; !used[w.Path] {
-			agents = append(agents, Agent{ID: "worktree:" + w.Path, Worktree: w})
+			agents = append(agents, Agent{ID: orphan + w.Path, Worktree: w})
 		}
 	}
 	return agents
