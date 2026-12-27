@@ -25,7 +25,7 @@ func (s source) Subscribe() (<-chan state.Snapshot, func()) {
 }
 
 func TestPage(t *testing.T) {
-	h := Handler(source{})
+	h := Handler(source{}, Actions{Token: "secret"})
 	for path, kind := range map[string]string{"/": "text/html", "/app.css": "text/css", "/app.js": "text/javascript", "/api/state": "application/json"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
@@ -45,7 +45,7 @@ func TestPage(t *testing.T) {
 
 func TestEvents(t *testing.T) {
 	src := source{make(chan state.Snapshot, 1), make(chan struct{})}
-	srv := httptest.NewServer(Handler(src))
+	srv := httptest.NewServer(Handler(src, Actions{}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

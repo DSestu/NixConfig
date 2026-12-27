@@ -28,7 +28,47 @@ let snapshot = null;
 let lost = false;
 let allHistory = false;
 let source = null;
+let toastTimer = 0;
 const rows = new Map(); // agent id -> its elements, kept so open rows and focus survive updates
+
+// Clicks are only useful while somebody can act on them.
+const canAct = () => !lost && snapshot.agents.some((a) => a.integrator && !a.settled);
+const asked = (match) => snapshot.controls.requests.find((r) => Object.entries(match).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : r[k] === v)));
+const runOf = (topic) => snapshot.runs[topic] || {};
+const linkOf = (topic) => snapshot.links[topic] || { merged: [], synced: [] };
+
+async function act(control, request) {
+  control.disabled = true;
+  try {
+    const res = await fetch("api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Integrator-Token": document.querySelector("meta[name=integrator-token]").content },
+      body: JSON.stringify(request),
+    });
+    if (!res.ok) throw new Error((await res.text()).trim());
+    toast("");
+    return true;
+  } catch (err) {
+    toast(err instanceof TypeError ? "The integrator did not answer, so nothing was changed." : err.message);
+    return false;
+  } finally {
+    control.disabled = false;
+  }
+}
+
+function toast(text) {
+  clearTimeout(toastTimer);
+  setText($("toast"), text);
+  if (text) toastTimer = setTimeout(() => toast(""), 8000);
+}
+
+function button(text, focus, request) {
+  const b = el("button", "", text);
+  b.type = "button";
+  b.dataset.focus = focus;
+  if (request) b.addEventListener("click", () => act(b, request));
+  return b;
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -102,7 +142,7 @@ function createRow() {
     li: el("li", "row"), details: el("details"), summary: el("summary"), icon: icon(),
     title: el("div", "title"), goal: el("div", "summary"), activity: el("div", "activity"), branch: el("div", "branch"), facts: el("div"), when: el("div", "when"),
     clash: el("div", "clash"), subagents: el("ul", "subagents"),
-    more: el("div", "more"), message: el("p", "message"), files: el("ul", "files"), note: el("p", "note"), links: [openLink(), openLink()],
+    more: el("div", "more"), message: el("p", "message"), asked: el("p", "asked"), controls: el("div", "controls"), pause: el("button"), move: el("select"), files: el("ul", "files"), note: el("p", "note"), links: [openLink(), openLink()],
   };
   const main = el("div");
   main.append(r.title, r.goal, r.activity, r.clash);
@@ -116,7 +156,18 @@ function createRow() {
   r.message.tabIndex = r.files.tabIndex = 0;
   r.files.setAttribute("aria-label", "Changed files");
   r.subagents.setAttribute("aria-label", "Subagents");
-  r.more.append(r.message, r.subagents, r.files, r.note, r.links[0]);
+  r.pause.type = "button";
+  r.pause.addEventListener("click", () => act(r.pause, { kind: r.pause.value, agent: r.id }));
+  r.move.addEventListener("change", async () => {
+    await act(r.move, { kind: "move", agent: r.id, topic: r.move.value });
+    r.moveKey = ""; // back to what is really stored
+    render();
+  });
+  r.moveLabel = el("label", "", "Topic");
+  r.moveLabel.append(r.move);
+  r.controls.append(r.pause, r.moveLabel);
+  r.more.append(r.asked, r.message, r.subagents, r.files, r.note, r.controls);
+  r.controls.append(r.links[0]);
   r.details.append(r.summary, r.more);
   r.li.append(r.details, r.links[1]);
   return r;
@@ -147,6 +198,7 @@ function updateRow(r, a, group) {
   r.updatedAt = a.updatedAt;
   setText(r.when, a.updatedAt ? ago(a.updatedAt) : "");
 
+  updateControls(r, a, group);
   setText(r.message, a.lastMessage);
   const files = a.sharedCheckout ? [] : a.worktree?.files || [];
   const key = JSON.stringify(files);
@@ -172,7 +224,41 @@ function updateRow(r, a, group) {
   }
 }
 
-const conflictsOf = (path) => snapshot.overlaps.filter((o) => o.conflict && (o.a === path || o.b === path)).map((o) => (o.a === path ? o.b : o.a));
+function updateControls(r, a, group) {
+  r.id = a.id;
+  const own = a.worktree && !a.sharedCheckout && !a.integrator;
+  const pausing = asked({ agent: a.id, kind: ["pause", "resume"] });
+  const moving = asked({ agent: a.id, kind: "move" });
+  setText(r.asked, [
+    pausing && `You asked to ${pausing.kind} this agent.`,
+    moving && (moving.topic ? `You moved it to “${topicTitle(moving.topic)}”.` : "You gave it a topic of its own."),
+  ].filter(Boolean).join(" ") + (pausing || moving ? " The integrator is on it." : ""));
+  const kind = group === "working" ? "pause" : a.status === "interrupted" ? "resume" : "";
+  r.pause.hidden = !canAct() || !own || !kind || pausing?.kind === kind;
+  r.pause.value = kind;
+  if (kind) r.pause.textContent = kind === "pause" ? "Pause" : "Resume";
+
+  const topics = snapshot.plan.topics;
+  const current = moving ? moving.topic || "" : topics.find((t) => t.members.includes(a.id))?.id;
+  r.moveLabel.hidden = !canAct() || !own || topics.length === 0;
+  const key = JSON.stringify([current, topics.map((t) => [t.id, t.title])]);
+  if (r.moveKey === key || document.activeElement === r.move && r.moveKey) return;
+  r.moveKey = key;
+  const options = [...topics.filter((t) => runOf(t.id).state !== "merged" || t.id === current).map((t) => new Option(t.title, t.id)), new Option("A topic of its own", "")];
+  if (current === undefined) options.unshift(Object.assign(new Option("Not planned yet", "-"), { disabled: true }));
+  r.move.replaceChildren(...options);
+  r.move.value = current ?? "-";
+}
+
+const topicTitle = (id) => snapshot.plan.topics.find((t) => t.id === id)?.title || id;
+
+// Once both sides are merged in one integration branch, their conflict is behind us.
+function handled(o) {
+  const ids = [o.a, o.b].map((path) => snapshot.agents.find((x) => x.worktree?.path === path && !x.sharedCheckout)?.id);
+  return snapshot.plan.topics.some((t) => ids.every((id) => linkOf(t.id).merged.includes(id)));
+}
+
+const conflictsOf = (path) => snapshot.overlaps.filter((o) => o.conflict && !handled(o) && (o.a === path || o.b === path)).map((o) => (o.a === path ? o.b : o.a));
 
 function nameOfTree(path) {
   if (path === snapshot.root) return "the main checkout";
@@ -191,9 +277,11 @@ function reveal(id) {
 }
 
 function agentButton(a) {
-  const b = el("button", "agent", titleOf(a));
+  const b = el("button", "agent");
+  b.append(el("span", "name", titleOf(a)));
   b.type = "button";
   b.dataset.agent = a.id;
+  b.dataset.focus = `agent ${a.id}`;
   return b;
 }
 
@@ -202,7 +290,9 @@ function rebuild(node, content, build) {
   const key = JSON.stringify(content);
   if (node.dataset.key === key) return;
   node.dataset.key = key;
+  const focus = node.contains(document.activeElement) && document.activeElement.dataset.focus;
   node.replaceChildren(...build());
+  if (focus) node.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus();
 }
 
 function renderConflicts() {
@@ -225,7 +315,7 @@ function renderConflicts() {
     }));
     list.hidden = items.length === 0;
   };
-  const hard = snapshot.overlaps.filter((o) => o.conflict);
+  const hard = snapshot.overlaps.filter((o) => o.conflict && !handled(o));
   const soft = snapshot.overlaps.filter((o) => !o.conflict);
   show(box.querySelector(".pairs"), hard);
   show($("close").querySelector(".pairs"), soft);
@@ -235,6 +325,90 @@ function renderConflicts() {
   const empty = box.querySelector(".empty");
   setText(empty, snapshot.predictError ? "Some worktrees could not be compared, so conflicts may be missing." : hard.length ? "" : "No conflicts between the open worktrees.");
   empty.title = snapshot.predictError;
+}
+
+function renderDecisions() {
+  const list = $("needs").querySelector(".decisions");
+  const view = snapshot.plan.decisions.map((d) => ({ ...d, chosen: asked({ decision: d.id })?.option || "" }));
+  const able = canAct();
+  rebuild(list, [view, able], () => view.map((d) => {
+    const li = el("li", "decision");
+    const options = el("div", "controls");
+    options.append(...d.options.map((o) => {
+      const b = button(o, `decide ${d.id} ${o}`, { kind: "decide", decision: d.id, option: o });
+      b.setAttribute("aria-pressed", String(d.chosen === o));
+      b.disabled = !able;
+      return b;
+    }));
+    li.append(el("h3", "", d.title));
+    if (d.detail) li.append(el("p", "", d.detail));
+    li.append(options);
+    if (d.chosen) li.append(el("p", "asked", `You chose “${d.chosen}”. The integrator is on it.`));
+    return li;
+  }));
+  list.hidden = view.length === 0;
+  return view.filter((d) => !d.chosen).length;
+}
+
+// What stands between a topic and its target, most urgent first.
+function topicState(t, run) {
+  const nodes = [];
+  const say = (kind, text, at) => {
+    const p = el("p", `state ${kind}`, text);
+    if (at) p.append(" ", stamp(at, " ago"));
+    nodes.push(p);
+  };
+  if (snapshot.controls.holds[t.id]) say("wait", "On hold: nothing is merged, tested or landed until you release it.");
+  if (run.state === "merged") { say("good", `Landed on ${t.target}`); return nodes; }
+  if (run.conflict) {
+    const files = run.conflict.files;
+    const other = snapshot.agents.find((a) => a.id === run.conflict.with);
+    say("bad", `Resolving a conflict with ${other ? titleOf(other) : snapshot.plan.topics.some((x) => x.id === run.conflict.with) ? topicTitle(run.conflict.with) : run.conflict.with || "earlier work"} in ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}`);
+  }
+  if (run.test) say(run.test.ok ? "good" : "bad", `Full tests ${run.test.ok ? "passed" : "failed"}`, run.test.at);
+  return nodes;
+}
+
+function stamp(at, suffix) {
+  const t = el("time", "");
+  t.dateTime = at;
+  t.title = new Date(at).toLocaleString();
+  t.dataset.suffix = suffix;
+  tickTime(t);
+  return t;
+}
+
+function tickTime(t) {
+  const text = ago(t.dateTime);
+  setText(t, text === "just now" ? text : text + (t.dataset.suffix || ""));
+}
+
+function topicControls(t, run) {
+  const box = el("div", "controls");
+  if (run.pr?.startsWith("https://")) {
+    const a = el("a", "open", "View pull request");
+    a.href = run.pr;
+    a.target = "_blank";
+    a.rel = "noreferrer";
+    a.dataset.focus = `pr ${t.id}`;
+    box.append(a);
+  }
+  if (canAct() && run.state !== "merged") {
+    const held = Boolean(snapshot.controls.holds[t.id]);
+    const b = button(held ? "Release" : "Hold", `hold ${t.id}`, { kind: held ? "release" : "hold", topic: t.id });
+    b.setAttribute("aria-label", `${held ? "Release" : "Hold"} ${t.title}`);
+    const label = el("label", "check");
+    const check = el("input");
+    check.type = "checkbox";
+    check.checked = Boolean(snapshot.controls.approveSplits[t.id]);
+    check.dataset.focus = `splits ${t.id}`;
+    check.addEventListener("change", async () => {
+      if (!await act(check, { kind: "approve_splits", topic: t.id, on: check.checked })) check.checked = !check.checked;
+    });
+    label.append(check, "Ask me before splitting it");
+    box.append(b, label);
+  }
+  return box;
 }
 
 function renderRoutes() {
@@ -248,21 +422,42 @@ function renderRoutes() {
   $("routes").hidden = topics.length === 0 && !(planner && missing.length);
   setText($("unplanned"), missing.length ? `Not planned yet: ${missing.map(titleOf).join(", ")}` : "");
   $("routes").querySelector(".empty").hidden = topics.length === 0;
-  const view = topics.map((t) => [t.id, t.title, t.branch, t.target, t.after, t.why, t.people.map((a) => [a.id, titleOf(a)])]);
+  const view = topics.map((t) => [t.id, t.title, t.branch, t.target, t.after, t.why, t.people.map((a) => [a.id, titleOf(a)]),
+    snapshot.runs[t.id], snapshot.links[t.id], snapshot.controls.holds[t.id], snapshot.controls.approveSplits[t.id], canAct()]);
   rebuild($("routes").querySelector(".topics"), view, () => topics.map((t) => {
     const box = el("article", "topic");
     const head = el("h3", "", t.title);
     const route = el("div", "route");
-    const from = el(t.branch && t.people.length > 1 ? "ol" : "ul", "from");
-    from.setAttribute("aria-label", t.branch ? "Merged in this order" : "Work");
-    from.append(...t.people.map((a) => { const li = el("li"); li.append(agentButton(a)); return li; }));
+    const run = runOf(t.id);
+    const landed = run.state === "merged";
+    const { merged, synced } = linkOf(t.id);
+    const branch = run.branch || t.branch;
+    const from = el(branch && t.people.length > 1 ? "ol" : "ul", "from");
+    from.setAttribute("aria-label", branch ? "Merged in this order" : "Work");
+    from.append(...t.people.map((a) => {
+      const li = el("li");
+      const done = landed || merged.includes(a.id);
+      li.toggleAttribute("data-done", done);
+      const b = agentButton(a);
+      if (done) b.append(el("span", "tag", landed ? "landed" : synced.includes(a.id) ? "merged, up to date" : "merged"));
+      li.append(b);
+      return li;
+    }));
     route.append(from);
-    if (t.branch) route.append(el("div", "stop", t.branch));
-    route.append(el("div", "stop target", t.target));
-    box.append(head, route);
-    const first = t.after && topics.find((x) => x.id === t.after);
+    if (branch) {
+      const stop = el("div", "stop", branch);
+      stop.toggleAttribute("data-done", landed || merged.length > 0);
+      route.append(stop);
+    }
+    const target = el("div", "stop target", t.target);
+    target.toggleAttribute("data-done", landed);
+    route.append(target);
+    box.append(head, route, ...topicState(t, run));
+    const first = !landed && t.after && runOf(t.after).state !== "merged" && topics.find((x) => x.id === t.after);
     const why = [first ? `Waits for “${first.title}” to land.` : "", t.why].filter(Boolean).join(" ");
     if (why) box.append(el("p", "note", why));
+    const controls = topicControls(t, run);
+    if (controls.childElementCount) box.append(controls);
     return box;
   }));
 }
@@ -302,19 +497,21 @@ function renderAgents(agents) {
     if (empty) empty.hidden = nodes.length > 0;
     else box.hidden = nodes.length === 0;
   }
-  setText($("needs-title"), groups.needs.length ? `${groups.needs.length} ${groups.needs.length === 1 ? "agent needs" : "agents need"} you` : "Needs you");
+  const questions = renderDecisions();
+  const calls = groups.needs.length + questions;
+  const what = questions ? (calls === 1 ? "decision needs" : "things need") : calls === 1 ? "agent needs" : "agents need";
+  setText($("needs-title"), calls ? `${calls} ${what} you` : "Needs you");
+  $("needs").querySelector(".empty").hidden = groups.needs.length + snapshot.plan.decisions.length > 0;
   setText($("working-title"), groups.working.length ? `Working (${groups.working.length})` : "Working");
   setText($("finished").querySelector("h2"), `Finished (${groups.finished.length})`);
-  document.title = `${groups.needs.length ? `(${groups.needs.length}) ` : ""}${snapshot.repo.split("/").pop()} integrator`;
+  document.title = `${calls ? `(${calls}) ` : ""}${snapshot.repo.split("/").pop()} integrator`;
 }
 
 function renderHistory(history) {
   const shown = allHistory ? history : history.slice(0, SHORT_HISTORY);
   $("history").querySelector(".events").replaceChildren(...shown.map((e) => {
     const li = el("li");
-    const time = el("time", "", ago(e.at));
-    time.dateTime = e.at;
-    time.title = new Date(e.at).toLocaleString();
+    const time = stamp(e.at, "");
     const text = el("span");
     if (e.title) text.append(el("b", "", e.title), " ");
     text.append(e.text);
@@ -374,7 +571,7 @@ document.addEventListener("visibilitychange", () => {
 });
 setInterval(() => {
   for (const r of rows.values()) if (r.updatedAt) setText(r.when, ago(r.updatedAt));
-  for (const t of document.querySelectorAll(".events time")) setText(t, ago(t.dateTime));
+  for (const t of document.querySelectorAll("time")) tickTime(t);
   renderHealth();
 }, 15000);
 if (!document.hidden) connect();

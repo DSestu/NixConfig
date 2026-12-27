@@ -773,8 +773,9 @@ version wedges the entire tmux server when you drag a window edge).
 a repo: who does what in which worktree, and who is waiting for you. Say
 "start the integrator" in a thread (skill `sestu-integrator`), or run
 `integrator start` in the repo. It also predicts conflicts between
-worktrees, uncommitted work included, and shows how it would route the work
-into PRs; it changes nothing yet. With `--tailscale` the page is reachable
+worktrees, merges related work into `integration/*` branches, runs the full
+tests once on the combined work, and lands one PR per topic: squash-merged in
+your own repos, left open elsewhere. Starting it is your consent for that. With `--tailscale` the page is reachable
 from your other devices, for your own Tailscale account only. See
 [`docs/spec-integrator.md`](docs/spec-integrator.md).
 

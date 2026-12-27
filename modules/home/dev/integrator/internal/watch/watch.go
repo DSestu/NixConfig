@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,8 @@ type Config struct {
 	Worktrees func(ctx context.Context) ([]git.Worktree, error)
 	Scan      func(ctx context.Context, w git.Worktree) git.Worktree
 	Predict   func(ctx context.Context, w []git.Worktree) ([]git.Overlap, error)
+	Tip       func(ctx context.Context, branch string) string
+	Ancestor  func(ctx context.Context, a, b string) (bool, error)
 	Now       func() time.Time
 }
 
@@ -58,6 +61,7 @@ type Watcher struct {
 	t3Error   string
 	seeded    bool
 	published []byte
+	contained map[string]bool // answers of Ancestor, which never change
 	waker     waker
 
 	mu      sync.Mutex
@@ -73,11 +77,12 @@ func New(cfg Config) (*Watcher, error) {
 		return nil, err
 	}
 	return &Watcher{
-		cfg: cfg, details: map[string]cached{}, scans: map[string]git.Worktree{},
+		cfg: cfg, details: map[string]cached{}, contained: map[string]bool{}, scans: map[string]git.Worktree{},
 		subs: map[chan state.Snapshot]bool{}, kick: make(chan struct{}, 1),
 		current: state.Snapshot{
 			Repo: cfg.Repo, Root: cfg.Root, DefaultBranch: git.BranchName(cfg.DefaultRef),
 			Agents: []state.Agent{}, History: history, Overlaps: []git.Overlap{}, Plan: state.EmptyPlan(),
+			Runs: map[string]state.Run{}, Links: map[string]state.Link{},
 		},
 	}, nil
 }
@@ -304,6 +309,63 @@ func (w *Watcher) predict(ctx context.Context, next *state.Snapshot) {
 	}
 }
 
+// readRuns loads what the user and the commands stored, and checks it against Git.
+func (w *Watcher) readRuns(ctx context.Context, next *state.Snapshot) {
+	var err1, err2, err3 error
+	next.Controls, err1 = state.ReadControls(w.cfg.StateDir)
+	next.Runs, err2 = state.ReadRuns(w.cfg.StateDir)
+	next.Settings, err3 = state.ReadSettings(w.cfg.StateDir)
+	if err := errors.Join(err1, err2, err3); err != nil {
+		log.Print(err)
+	}
+	next.Links = map[string]state.Link{}
+	heads := map[string]string{}
+	for _, a := range next.Agents {
+		if a.Worktree != nil && !a.SharedCheckout {
+			heads[a.ID] = a.Worktree.Head
+		}
+	}
+	for _, t := range next.Plan.Topics {
+		r, ok := next.Runs[t.ID]
+		if !ok || r.State == "merged" {
+			continue
+		}
+		tip := w.cfg.Tip(ctx, r.Branch)
+		if tip == "" {
+			continue
+		}
+		l := state.Link{Merged: []string{}, Synced: []string{}}
+		for _, m := range t.Members {
+			if heads[m] == "" {
+				continue
+			}
+			if w.contains(ctx, tip, heads[m]) {
+				l.Merged = append(l.Merged, m)
+			}
+			if w.contains(ctx, heads[m], tip) {
+				l.Synced = append(l.Synced, m)
+			}
+		}
+		next.Links[t.ID] = l
+	}
+}
+
+func (w *Watcher) contains(ctx context.Context, whole, part string) bool {
+	key := part + " " + whole
+	if v, ok := w.contained[key]; ok {
+		return v
+	}
+	v, err := w.cfg.Ancestor(ctx, part, whole)
+	if err != nil {
+		return false // asked again next time
+	}
+	if len(w.contained) > 5000 {
+		clear(w.contained)
+	}
+	w.contained[key] = v
+	return v
+}
+
 func (w *Watcher) publish(ctx context.Context) {
 	prev := w.Current()
 	next := prev
@@ -319,6 +381,7 @@ func (w *Watcher) publish(ctx context.Context) {
 	} else {
 		next.Plan = plan
 	}
+	w.readRuns(ctx, &next)
 	if ctx.Err() != nil {
 		return
 	}
@@ -333,19 +396,20 @@ func (w *Watcher) publish(ctx context.Context) {
 		return
 	}
 	next.GeneratedAt = w.cfg.Now()
+	// Commands add to the history as well.
+	if history, err := state.ReadHistory(filepath.Join(w.cfg.StateDir, "events.jsonl")); err == nil {
+		prev.History = history
+	}
 	var events []state.Event
 	if w.seeded {
 		events = state.Diff(prev, next)
 	}
 	next.History = state.Prepend(prev.History, events)
 	w.seeded = true
-	if len(events) > 0 {
-		// The comparison must include the history it just gained.
-		c := next
-		c.GeneratedAt = time.Time{}
-		same, _ = json.Marshal(c)
-	}
-	w.published = same
+	// The comparison must include the history it just gained.
+	c := next
+	c.GeneratedAt = time.Time{}
+	w.published, _ = json.Marshal(c)
 
 	if err := state.AppendEvents(filepath.Join(w.cfg.StateDir, "events.jsonl"), events); err != nil {
 		log.Print(err)

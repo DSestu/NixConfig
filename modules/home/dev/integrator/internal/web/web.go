@@ -2,6 +2,7 @@
 package web
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -24,14 +25,24 @@ type Source interface {
 	Subscribe() (<-chan state.Snapshot, func())
 }
 
-// Handler serves the page, GET /api/state and GET /api/events.
-func Handler(src Source) http.Handler {
+// Handler serves the page, GET /api/state, GET /api/events and POST /api/action.
+func Handler(src Source, act Actions) http.Handler {
 	page, err := fs.Sub(files, "page")
 	if err != nil {
 		panic(err) // the directory is embedded at build time
 	}
 	mux := http.NewServeMux()
+	index, err := fs.ReadFile(page, "index.html")
+	if err != nil {
+		panic(err)
+	}
+	index = bytes.Replace(index, []byte("{{token}}"), []byte(act.Token), 1)
 	mux.Handle("GET /", http.FileServerFS(page))
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(index)
+	})
+	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, req *http.Request) { act.serve(w, req, src.Current()) })
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(src.Current())
@@ -41,6 +52,7 @@ func Handler(src Source) http.Handler {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "SAMEORIGIN") // no clicks through another site's frame
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store") // embedded files carry no date, so a rebuild must not look unchanged
 		mux.ServeHTTP(w, req)

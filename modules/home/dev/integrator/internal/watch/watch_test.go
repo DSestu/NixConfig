@@ -26,6 +26,7 @@ type fake struct {
 	overlaps         []git.Overlap
 	sent             []string
 	candidates       []git.Worktree
+	inside           string // the one commit the integration branch contains
 }
 
 func newFake(n int) *fake {
@@ -65,8 +66,10 @@ func (f *fake) run(_ context.Context, _, _ string, args ...string) ([]byte, erro
 func (f *fake) watcher(t *testing.T, dir string) *Watcher {
 	w, err := New(Config{
 		Repo: "o/r", Root: "/r", StateDir: dir, DefaultRef: "refs/heads/main",
-		T3:  t3.Client{Run: f.run},
-		Now: func() time.Time { return f.now },
+		T3:       t3.Client{Run: f.run},
+		Now:      func() time.Time { return f.now },
+		Tip:      func(context.Context, string) string { return "tip" },
+		Ancestor: func(_ context.Context, a, b string) (bool, error) { return a == f.inside && b == "tip", nil },
 		Predict: func(_ context.Context, w []git.Worktree) ([]git.Overlap, error) {
 			f.candidates = w
 			return f.overlaps, nil

@@ -124,6 +124,25 @@ func BranchName(ref string) string {
 	return strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), "refs/remotes/origin/")
 }
 
+// Ancestor reports whether commit a is contained in b.
+func Ancestor(ctx context.Context, dir, a, b string) (bool, error) {
+	_, err := run(ctx, dir, "merge-base", "--is-ancestor", a, b)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Tip returns the commit of a local branch, or "" when there is none.
+func Tip(ctx context.Context, dir, branch string) string {
+	out, err := run(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // Scan fills in ahead, behind and changed files. A failure lands in Error.
 func Scan(ctx context.Context, w Worktree, defaultRef string) Worktree {
 	w.Files = []File{}

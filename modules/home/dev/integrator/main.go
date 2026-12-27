@@ -15,10 +15,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/DSestu/NixConfig/integrator/internal/git"
+	"github.com/DSestu/NixConfig/integrator/internal/ops"
 	"github.com/DSestu/NixConfig/integrator/internal/state"
 	"github.com/DSestu/NixConfig/integrator/internal/t3"
 	"github.com/DSestu/NixConfig/integrator/internal/watch"
@@ -32,7 +35,20 @@ const usage = `usage: integrator <command> [--repo path]
                      Tailscale devices
   status [--json]    exit 0 if active, 1 if not
   state [--brief]    print the current snapshot, or only what planning needs
-  update < patch     store topics, summaries and subagents (JSON)
+  update < patch     store topics, summaries, subagents, decisions (JSON)
+  settings [--test cmd] [--quick text]
+                     show or store what the user confirmed for this repo
+  policy [--told ids]
+                     print the message that tells an agent how to test, and
+                     record who got it (comma-separated agent ids)
+  merge <topic>      bring a topic's integration branch up to date
+  sync <topic>       print the messages asking its agents to take the branch in
+  test <topic> [--again]
+                     run the full tests, once per version of the code
+  blame <topic> --cmd <failed tests>
+                     find the merge that broke them
+  land <topic> [--title t]
+                     push and open the PR; squash-merge in your own repos
   stop               stop the running watcher`
 
 var errInactive = errors.New("not running")
@@ -82,7 +98,10 @@ func run(args []string, out io.Writer) error {
 	path := flags.String("repo", ".", "repository `path`")
 	var port *int
 	var asJSON, brief, share *bool
-	var thread *string
+	var thread, test, quick, line, title, told *string
+	var again *bool
+	topic := ""
+	rest := args[1:]
 	switch cmd {
 	case "start":
 		port = flags.Int("port", 4780, "port on 127.0.0.1")
@@ -92,11 +111,29 @@ func run(args []string, out io.Writer) error {
 		asJSON = flags.Bool("json", false, "print JSON")
 	case "state":
 		brief = flags.Bool("brief", false, "only what planning needs")
+	case "settings":
+		test = flags.String("test", "", "full test `command`")
+		quick = flags.String("quick", "", "what agents may run themselves")
+	case "merge", "sync", "test", "blame", "land":
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			return fmt.Errorf("usage: integrator %s <topic>", cmd)
+		}
+		topic, rest = rest[0], rest[1:]
+		switch cmd {
+		case "test":
+			again = flags.Bool("again", false, "run even if this code has a result")
+		case "blame":
+			line = flags.String("cmd", "", "`command` that runs only the failed tests")
+		case "land":
+			title = flags.String("title", "", "title for a new PR")
+		}
+	case "policy":
+		told = flags.String("told", "", "comma-separated `ids` of the agents that got the message")
 	case "update", "stop":
 	default:
 		return errors.New(usage)
 	}
-	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+	if err := flags.Parse(rest); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
 		return err
@@ -127,8 +164,108 @@ func run(args []string, out io.Writer) error {
 		return json.NewEncoder(out).Encode(v)
 	case "update":
 		return update(r, os.Stdin, out)
+	case "stop":
+		return stop(r, out)
+	case "settings":
+		return settings(r, *test, *quick, out)
+	case "policy":
+		return policy(r, *told, out)
 	}
-	return stop(r, out)
+
+	s, err := active(r)
+	if err != nil {
+		return err
+	}
+	e, err := ops.Load(r.root, r.name, r.dir, s)
+	if err != nil {
+		return err
+	}
+	defer kick(r)
+	var res any
+	switch cmd {
+	case "merge":
+		res, err = e.Merge(ctx, topic)
+	case "sync":
+		res, err = e.Sync(ctx, topic)
+	case "test":
+		var t state.Test
+		var cached bool
+		t, cached, err = e.Test(ctx, topic, *again)
+		res = map[string]any{"ok": t.OK, "cached": cached, "seconds": t.Seconds, "log": t.Log}
+	case "blame":
+		if *line == "" {
+			return errors.New("--cmd is required: the command that runs only the failed tests")
+		}
+		res, err = e.Blame(ctx, topic, *line)
+	case "land":
+		res, err = e.Land(ctx, topic, *title)
+	}
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(res)
+}
+
+// active returns the current snapshot, which only a running watcher keeps true.
+func active(r repo) (state.Snapshot, error) {
+	on, err := locked(r.dir)
+	if err != nil {
+		return state.Snapshot{}, err
+	}
+	if !on {
+		return state.Snapshot{}, errors.New("not running: run integrator start first")
+	}
+	return readState(r.dir)
+}
+
+// kick has the watcher show a change at once; else it shows at the next refresh.
+func kick(r repo) {
+	if info, err := readRun(r.dir); err == nil && info.PID > 1 {
+		_ = syscall.Kill(info.PID, syscall.SIGUSR1)
+	}
+}
+
+func policy(r repo, told string, out io.Writer) error {
+	if told != "" {
+		defer kick(r)
+		return state.EditSettings(r.dir, func(s *state.Settings) error {
+			for _, id := range strings.Split(told, ",") {
+				if id = strings.TrimSpace(id); id != "" && !slices.Contains(s.Told, id) {
+					s.Told = append(s.Told, id)
+				}
+			}
+			return nil
+		})
+	}
+	s, err := state.ReadSettings(r.dir)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, ops.Policy(s))
+	return err
+}
+
+func settings(r repo, test, quick string, out io.Writer) error {
+	if test != "" || quick != "" {
+		if err := state.EditSettings(r.dir, func(s *state.Settings) error {
+			if test != "" {
+				s.Test = test
+			}
+			if quick != "" {
+				s.Quick = quick
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	s, err := state.ReadSettings(r.dir)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(s)
 }
 
 // locked reports whether a watcher holds the lock. The kernel drops it on any exit.
@@ -181,15 +318,12 @@ func readState(dir string) (state.Snapshot, error) {
 // update stores the agent's plan and has the watcher show it at once.
 // shortcut: two updates at the same time can lose one, lock when more than one agent plans.
 func update(r repo, in io.Reader, out io.Writer) error {
-	active, err := locked(r.dir)
+	s, err := active(r)
 	if err != nil {
 		return err
 	}
-	if !active {
-		return errors.New("not running: run integrator start first")
-	}
-	s, err := readState(r.dir)
-	if err != nil {
+	// The snapshot can be older than the user's last click.
+	if s.Controls, err = state.ReadControls(r.dir); err != nil {
 		return err
 	}
 	path := filepath.Join(r.dir, "plan.json")
@@ -197,15 +331,23 @@ func update(r repo, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if plan, err = plan.Apply(in, s, time.Now()); err != nil {
+	plan, done, err := plan.Apply(in, s, time.Now())
+	if err != nil {
 		return err
 	}
 	if err := state.WriteJSON(path, plan); err != nil {
 		return err
 	}
-	if info, err := readRun(r.dir); err == nil && info.PID > 1 {
-		_ = syscall.Kill(info.PID, syscall.SIGUSR1) // else it shows at the next refresh
+	if len(done) > 0 {
+		err := state.EditControls(r.dir, func(c *state.Controls) error {
+			c.Requests = slices.DeleteFunc(c.Requests, func(q state.Request) bool { return slices.Contains(done, q.ID) })
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 	}
+	kick(r)
 	fmt.Fprintf(out, "plan stored: %d topic(s), %d summary(ies), %d subagent(s)\n", len(plan.Topics), len(plan.Summaries), len(plan.Subagents))
 	return nil
 }
@@ -235,6 +377,10 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 		return err
 	}
 
+	// Between two runs the agents went back to their usual rules.
+	if err := state.EditSettings(r.dir, func(s *state.Settings) error { s.Told = nil; return nil }); err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		return fmt.Errorf("cannot listen on port %d, pick another with --port: %w", port, err)
@@ -249,11 +395,18 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 	defer predictor.Reset() // it holds copies of uncommitted files
 	w, err := watch.New(watch.Config{
 		Repo: r.name, Root: r.root, DefaultRef: ref, StateDir: r.dir, Thread: thread,
-		Predict:   predictor.Predict,
-		T3:        t3.Client{Run: t3.Exec},
-		Worktrees: func(ctx context.Context) ([]git.Worktree, error) { return git.List(ctx, r.root) },
-		Scan:      func(ctx context.Context, wt git.Worktree) git.Worktree { return git.Scan(ctx, wt, ref) },
-		Now:       time.Now,
+		Predict: predictor.Predict,
+		T3:      t3.Client{Run: t3.Exec},
+		Worktrees: func(ctx context.Context) ([]git.Worktree, error) {
+			list, err := git.List(ctx, r.root)
+			// The integrator's own worktrees are not somebody's work.
+			own := ops.Trees(r.dir) + string(filepath.Separator)
+			return slices.DeleteFunc(list, func(w git.Worktree) bool { return strings.HasPrefix(w.Path, own) }), err
+		},
+		Tip:      func(ctx context.Context, branch string) string { return git.Tip(ctx, r.root, branch) },
+		Ancestor: func(ctx context.Context, a, b string) (bool, error) { return git.Ancestor(ctx, r.root, a, b) },
+		Scan:     func(ctx context.Context, wt git.Worktree) git.Worktree { return git.Scan(ctx, wt, ref) },
+		Now:      time.Now,
 	})
 	if err != nil {
 		return err
@@ -275,7 +428,7 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%d", addr.Port)
 	srv := &http.Server{
-		Handler:           guard(addr.Port, remote, web.Handler(w)),
+		Handler:           guard(addr.Port, remote, web.Handler(w, web.Actions{Dir: r.dir, Token: web.NewToken(), Kick: w.Kick})),
 		ReadHeaderTimeout: 5 * time.Second,
 		// Ends streaming requests on shutdown, which would otherwise wait for them.
 		BaseContext: func(net.Listener) context.Context { return ctx },
