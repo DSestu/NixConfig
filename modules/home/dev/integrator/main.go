@@ -49,6 +49,7 @@ const usage = `usage: integrator <command> [--repo path]
                      find the merge that broke them
   land <topic> [--title t]
                      push and open the PR; squash-merge in your own repos
+  clean              remove the worktrees of settled threads whose work has landed
   stop               stop the running watcher`
 
 var errInactive = errors.New("not running")
@@ -150,7 +151,7 @@ func run(args []string, out io.Writer) error {
 		}
 	case "policy":
 		told = flags.String("told", "", "comma-separated `ids` of the agents that got the message")
-	case "update", "stop":
+	case "update", "stop", "clean":
 	default:
 		return errors.New(usage)
 	}
@@ -220,6 +221,8 @@ func run(args []string, out io.Writer) error {
 		res, err = e.Blame(ctx, topic, *line)
 	case "land":
 		res, err = e.Land(ctx, topic, *title)
+	case "clean":
+		res, err = e.Clean(ctx)
 	}
 	if err != nil {
 		return err
