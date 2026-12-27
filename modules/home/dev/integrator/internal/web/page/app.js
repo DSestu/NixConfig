@@ -32,6 +32,7 @@ const phone = () => width() <= 520;
 // Clicks are only useful while somebody can act on them.
 const canAct = () => !lost && snapshot.agents.some((a) => a.integrator && !a.settled);
 const asked = (match) => snapshot.controls.requests.find((r) => Object.entries(match).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : r[k] === v)));
+const unanswered = (decisions) => decisions.filter((d) => !asked({ decision: d.id }));
 const runOf = (topic) => snapshot.runs[topic] || {};
 const linkOf = (topic) => snapshot.links[topic] || { merged: [], synced: [] };
 
@@ -283,7 +284,7 @@ function current() {
   const { columns } = model;
   const has = (test) => columns.find(test)?.id;
   if (columns.some((t) => t.id === picked)) return picked;
-  return has((t) => t.cards.some((c) => c.mood === "you") || t.decisions.length) ?? has((t) => t.cards.some((c) => overlapsOf(c.a, true).length)) ?? has((t) => t.cards.some((c) => c.mood === "work")) ?? columns[0]?.id;
+  return has((t) => t.cards.some((c) => c.mood === "you") || unanswered(t.decisions).length) ?? has((t) => t.cards.some((c) => overlapsOf(c.a, true).length)) ?? has((t) => t.cards.some((c) => c.mood === "work")) ?? columns[0]?.id;
 }
 
 const chosenOf = (t) => t.members.find((a) => a.id === open) || t.cards[0]?.a || t.members[0];
@@ -365,9 +366,13 @@ function strands(t, mode, list) {
   return out;
 }
 
+// A click is a message to the integrator thread, which reads it between two turns.
+const uptake = () => (snapshot.agents.some((a) => a.integrator && BUSY.has(a.status)) ? "Sent to the integrator, which is working now." : "Sent to the integrator, which starts in a few seconds.");
+
 function choice(d) {
   const chosen = asked({ decision: d.id })?.option || "";
-  const box = el("li", "choice", el("div", "", el("b", "", d.title), d.detail, chosen && el("div", "", `You chose “${chosen}”. The integrator is on it.`)));
+  const box = el("li", "choice", el("div", "", el("b", "", d.title), d.detail, chosen && el("div", "", `You chose “${chosen}”. ${uptake()}`)));
+  box.classList.toggle("answered", Boolean(chosen));
   box.dataset.flip = `choice ${d.id}`;
   box.append(el("div", "acts", ...d.options.map((o, i) => {
     const b = send(o, `decide ${d.id} ${o}`, { kind: "decide", decision: d.id, option: o });
@@ -431,7 +436,7 @@ function fillAbout(box, a, inline) {
   const pausing = asked({ agent: a.id, kind: ["pause", "resume"] });
   const moving = asked({ agent: a.id, kind: "move" });
   if (pausing || moving) {
-    add(el("p", "", [pausing && `You asked to ${pausing.kind} this agent.`, moving && (moving.topic ? `You moved it to “${topicTitle(moving.topic)}”.` : "You gave it a topic of its own."), "The integrator is on it."].filter(Boolean).join(" ")));
+    add(el("p", "", [pausing && `You asked to ${pausing.kind} this agent.`, moving && (moving.topic ? `You moved it to “${topicTitle(moving.topic)}”.` : "You gave it a topic of its own."), uptake()].filter(Boolean).join(" ")));
   }
   const acts = el("div", "acts");
   if (t3Link(a) && !a.needsYou) acts.append(link("Open in T3", a.link, `open ${a.id}`));
@@ -512,7 +517,7 @@ function updateColumn(c, t, mode) {
   rebuild(rows.now, [mode, hhmm(Date.now())], () => el("span", "", `Now, ${hhmm(Date.now())}`));
 
   const inline = !rail && !slim && narrow() && t.members.find((a) => a.id === open);
-  rebuild(rows.body, [mode, narrow(), t.cards.map((x) => agentView(x.a)), t.decisions, t.decisions.map((d) => asked({ decision: d.id })?.option), able, t.events, t.tests, run.conflict, tie, mode === "wide" && !narrow() ? chosenOf(t)?.id : open, inline && aboutView(inline)], () => {
+  rebuild(rows.body, [mode, narrow(), t.cards.map((x) => agentView(x.a)), t.decisions, t.decisions.map((d) => asked({ decision: d.id })?.option), uptake(), able, t.events, t.tests, run.conflict, tie, mode === "wide" && !narrow() ? chosenOf(t)?.id : open, inline && aboutView(inline)], () => {
     if (rail) {
       const b = button("", `topic ${t.id}`, () => choose(t.id), el("b", "", t.title));
       const calls = t.cards.filter((x) => x.mood === "you").length;
@@ -535,7 +540,7 @@ function bodyOf(t, mode) {
     out.push(el("li", "bump", el("b", "", "Resolving a conflict"), slim ? "" : `With ${other ? titleOf(other) : topicTitle(w) || "earlier work"}, in ${fileList(files)}`));
   }
   if (!slim) out.push(...t.decisions.map(choice));
-  else if (t.decisions.length) out.push(el("li", "choice", el("div", "", el("b", "", plural(t.decisions.length, "choice")))));
+  else if (unanswered(t.decisions).length) out.push(el("li", "choice", el("div", "", el("b", "", plural(unanswered(t.decisions).length, "choice")))));
   const cards = slim ? t.cards.slice(0, 4) : t.cards;
   out.push(...strands(t, mode, cards));
   if (cards.length < t.cards.length) out.push(el("li", "quiet", `and ${t.cards.length - cards.length} more`));
@@ -721,7 +726,7 @@ function drawMap() {
   });
   extra.forEach((c, i) => { const y = rowY(topics.length + i); solid(art, `M${X(msOf(c.a.startedAt) || t0)} ${y}H${xNow}`, 5, c.mood === "you" ? "var(--you)" : "var(--h0)"); });
 
-  const note = (t) => { const calls = t.cards.filter((c) => c.mood === "you").length + t.decisions.length; return calls ? "needs you" : t.landed ? "landed" : t.held ? "held by you" : t.tests ? "testing" : t.run.pr ? "PR open" : t.members.length > 1 ? `${t.joined.length} of ${t.members.length} in` : ""; };
+  const note = (t) => { const calls = t.cards.filter((c) => c.mood === "you").length + unanswered(t.decisions).length; return calls ? "needs you" : t.landed ? "landed" : t.held ? "held by you" : t.tests ? "testing" : t.run.pr ? "PR open" : t.members.length > 1 ? `${t.joined.length} of ${t.members.length} in` : ""; };
   const tag = (id, title, text, hue, i, you, agent) => {
     const b = button(`tag${you ? " you" : ""}`, `tag ${id} ${agent || ""}`, () => choose(id, agent), el("b", "", title), el("span", "", text));
     b.style.left = `${xNow}px`;
@@ -868,7 +873,7 @@ function reveal(topic) {
 
 function renderSay() {
   const calls = snapshot.agents.filter((a) => a.needsYou).sort((x, y) => (waitingSince(x) || "").localeCompare(waitingSince(y) || ""));
-  const open = snapshot.plan.decisions.filter((d) => !asked({ decision: d.id }));
+  const open = unanswered(snapshot.plan.decisions);
   const busy = snapshot.agents.filter((a) => BUSY.has(a.status) && !a.needsYou && !a.integrator).length;
   const columnOf = (a) => model.columns.find((t) => t.members.some((m) => m.id === a.id))?.id;
   const who = (a) => button("", `say ${a.id}`, () => choose(columnOf(a), a.id), titleOf(a));
@@ -926,7 +931,7 @@ function render() {
   setText($("predict"), snapshot.predictError ? "Some worktrees could not be compared, so conflicts may be missing." : "");
   $("predict").title = snapshot.predictError;
   renderSay();
-  rebuild($("choices"), [model.choices, model.choices.map((d) => asked({ decision: d.id })?.option), canAct()], () => model.choices.map(choice));
+  rebuild($("choices"), [model.choices, model.choices.map((d) => asked({ decision: d.id })?.option), canAct(), uptake()], () => model.choices.map(choice));
   $("choices").hidden = model.choices.length === 0;
   renderColumns();
   setText($("empty"), model.columns.length ? "" : snapshot.t3SeenAt || snapshot.t3Error ? "No agent is at work. Start one in T3 Code, and it shows up here." : "");

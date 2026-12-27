@@ -449,7 +449,7 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%d", addr.Port)
 	srv := &http.Server{
-		Handler:           guard(addr.Port, remote, web.Handler(w, web.Actions{Dir: r.dir, Token: web.NewToken(), Kick: w.Kick, Page: devPage()})),
+		Handler:           guard(addr.Port, remote, web.Handler(w, web.Actions{Dir: r.dir, Token: web.NewToken(), Kick: w.Clicked, Page: devPage()})),
 		ReadHeaderTimeout: 5 * time.Second,
 		// Ends streaming requests on shutdown, which would otherwise wait for them.
 		BaseContext: func(net.Listener) context.Context { return ctx },

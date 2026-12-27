@@ -127,6 +127,8 @@ option { color: CanvasText; background: Canvas; }
 .choice b { display: block; font-size: 15px; font-weight: 640; line-height: 1.3; text-wrap: balance; }
 #choices { display: grid; gap: 6px; padding: 0 24px 12px; }
 #choices .choice { border-radius: 9px; }
+.choice.answered { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+.choice.answered .do[aria-pressed=true] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
 
 /* A collision sits between the two agents it is about. */
 .clash { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 10px; padding: 3px 0 3px 12px; font-size: 13.5px; color: var(--soft); }
