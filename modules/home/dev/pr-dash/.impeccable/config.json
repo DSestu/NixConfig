@@ -1,0 +1,18 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "jetbrains mono",
+        "createdAt": "2026-11-22T11:38:10.245Z"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "mono\",monospace",
+        "createdAt": "2026-11-22T11:38:10.260Z"
+      }
+    ]
+  }
+}
