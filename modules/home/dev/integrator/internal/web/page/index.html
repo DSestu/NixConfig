@@ -11,9 +11,9 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<header>
+<header class="bar" id="bar">
   <div id="dock"></div>
-  <div id="glance"><h1 id="now">Reading agents and worktrees</h1><div id="then"></div></div>
+  <div id="glance"><p id="which" hidden></p><h1 id="now">Reading agents and worktrees</h1><div id="then"></div></div>
   <p><span id="repo"></span> <span id="live" role="status">Connecting</span></p>
 </header>
 <p id="notice" class="notice" role="alert" hidden></p>
@@ -21,6 +21,7 @@
 <main id="main" aria-busy="true">
   <ul id="asks" aria-label="Asks you" aria-live="polite"></ul>
   <nav id="map" aria-label="Topics" hidden><svg aria-hidden="true"></svg><div></div></nav>
+  <div id="open">
   <div id="cols" hidden></div>
   <p id="empty" hidden></p>
   <section id="done" class="fold" hidden><h2>Finished</h2><ul></ul></section>
@@ -32,6 +33,7 @@
     <summary>Everything that happened</summary>
     <ol></ol>
   </details>
+  </div>
   <div id="loading" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 </main>
 <div id="who" class="who" aria-hidden="true"></div>

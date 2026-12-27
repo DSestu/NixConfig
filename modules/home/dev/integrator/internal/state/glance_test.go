@@ -69,6 +69,13 @@ func TestLook(t *testing.T) {
 		{name: "failed, again", change: func(s *Snapshot) { s.Runs["one"] = Run{Test: &Test{}} }, doing: map[int]Doing{1: doing("test", "one", "", 1)}, want: "command test one | land one | "},
 		{name: "uncommitted", change: func(s *Snapshot) { s.Agents[1].Worktree.Files = []git.File{{Path: "x", Uncommitted: true}} }, want: "idle blocked | test two | uncommitted one a"},
 		{name: "after", change: func(s *Snapshot) { s.Plan.Topics[1].After = "one" }, want: "idle blocked | test one | after two one"},
+		{name: "link", change: func(s *Snapshot) { s.Plan.Topics[1].After = "o/r:x" }, want: "idle blocked | test one | after two o/r:x"},
+		{name: "link landed", change: func(s *Snapshot) {
+			s.Plan.Topics[0].After, s.Linked = "o/r:x", map[string]Linked{"o/r:x": {State: "merged"}}
+		}, want: "idle nothing | test one | "},
+		{name: "link gone", change: func(s *Snapshot) {
+			s.Plan.Topics[1].After, s.Linked = "o/r:x", map[string]Linked{"o/r:x": {State: "gone"}}
+		}, want: "idle blocked | test one | gone two o/r:x"},
 		{name: "pr", change: func(s *Snapshot) { s.Runs["one"] = Run{State: "open", Test: &Test{OK: true}} }, want: "idle blocked | test two | pr one"},
 		{name: "landed", change: func(s *Snapshot) { s.Runs["one"] = Run{State: "merged"} }, want: "idle nothing | test two | "},
 	} {
@@ -115,6 +122,7 @@ func TestReady(t *testing.T) {
 		{name: "nothing new", change: func(a *Agent, _ *Snapshot) { a.Worktree.Ahead = 0 }},
 		{name: "uncommitted", change: func(a *Agent, _ *Snapshot) { a.Worktree.Files = []git.File{{Uncommitted: true}} }},
 		{name: "landed", change: func(_ *Agent, s *Snapshot) { s.Runs["one"] = Run{State: "merged"} }},
+		{name: "waits for another repo", change: func(_ *Agent, s *Snapshot) { s.Plan.Topics[0].After = "o/r:x" }},
 		{name: "hold", change: func(_ *Agent, s *Snapshot) { s.Controls.Holds = map[string]bool{"one": true} }},
 	} {
 		s := Snapshot{Agents: []Agent{{ID: "a", Status: "completed", Worktree: &git.Worktree{Path: "/a", Ahead: 1}}}, Runs: map[string]Run{},

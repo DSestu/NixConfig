@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,6 +87,52 @@ func (e *Env) pull(ctx context.Context, path, ref string) (pull, error) {
 	return p, json.Unmarshal([]byte(out), &p)
 }
 
+// checkLink refuses while a topic of another repo has to land first. No PR is opened either:
+// a person could merge it too early.
+func checkLink(ctx context.Context, t state.Topic) error {
+	if !state.Remote(t.After) {
+		return nil
+	}
+	l, err := state.ReadLinked(t.After)
+	if err != nil {
+		return err
+	}
+	merged := l.State == "merged"
+	if l.State == "open" {
+		if merged, err = PRMerged(ctx, l); err != nil {
+			return fmt.Errorf("can't tell whether %q has landed: %w", t.After, err)
+		}
+	}
+	switch {
+	case merged:
+		return nil
+	case l.State == "gone":
+		return fmt.Errorf("topic %q comes after %q, which is gone from that plan: plan again", t.ID, t.After)
+	}
+	return fmt.Errorf("topic %q must land first", t.After)
+}
+
+// PRMerged asks GitHub whether the PR of a topic of another repo is merged, by whomever.
+func PRMerged(ctx context.Context, l state.Linked) (bool, error) {
+	want := "https://github.com/" + l.Repo + "/pull/"
+	if len(l.PR) <= len(want) || !strings.EqualFold(l.PR[:len(want)], want) {
+		return false, fmt.Errorf("%q is not a PR of %s", l.PR, l.Repo)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := run(ctx, "", "gh", "pr", "view", l.PR, "--json", "state,baseRefName")
+	if err != nil {
+		return false, err
+	}
+	var p pull
+	if err := json.Unmarshal([]byte(out), &p); err != nil {
+		return false, err
+	}
+	// A stacked PR can be merged into the branch of another one, and is not on the target then.
+	there := p.BaseRefName == l.Target || l.Target == "" && !strings.HasPrefix(p.BaseRefName, "integration/")
+	return p.State == "MERGED" && there, nil
+}
+
 // Land pushes a topic and opens its PR. In the user's own repos it then waits for the checks
 // and squash-merges; everywhere else it stops at the open PR.
 func (e *Env) Land(ctx context.Context, id, title string) (Landed, error) {
@@ -112,6 +159,9 @@ func (e *Env) Land(ctx context.Context, id, title string) (Landed, error) {
 			return e.landed(ctx, t, r, p)
 		}
 	}
+	if err := checkLink(ctx, t); err != nil {
+		return Landed{}, err
+	}
 	// Everything below is about this one commit, whatever is added meanwhile.
 	tip, err := git(ctx, r.Path, "rev-parse", "HEAD")
 	if err != nil {
@@ -123,7 +173,7 @@ func (e *Env) Land(ctx context.Context, id, title string) (Landed, error) {
 	owner, _, _ := strings.Cut(e.Name, "/")
 	mine := owner == MergeOwner
 	base := t.Target
-	if first := e.Runs[t.After]; t.After != "" && first.State != "merged" {
+	if first := e.Runs[t.After]; t.After != "" && !state.Remote(t.After) && first.State != "merged" {
 		if mine || first.PR == "" {
 			return Landed{}, fmt.Errorf("topic %q must land first", t.After)
 		}
@@ -170,6 +220,14 @@ func (e *Env) Land(ctx context.Context, id, title string) (Landed, error) {
 	if c, err := state.ReadControls(e.Dir); err != nil || c.Holds[id] {
 		return Landed{PR: p.URL, State: "open"}, errors.Join(err, errors.New("not merged: the topic is on hold"))
 	}
+	// Or a new plan made it wait for another repo.
+	plan, err := state.ReadPlan(filepath.Join(e.Dir, "plan.json"))
+	if i := slices.IndexFunc(plan.Topics, func(x state.Topic) bool { return x.ID == id }); err == nil && i >= 0 {
+		err = checkLink(ctx, plan.Topics[i])
+	}
+	if err != nil {
+		return Landed{PR: p.URL, State: "open"}, fmt.Errorf("not merged: %w", err)
+	}
 	step("merge")
 	if _, err := run(ctx, r.Path, "gh", "pr", "merge", p.URL, "--squash", "--match-head-commit", tip); err != nil {
 		return Landed{PR: p.URL, State: "open"}, err
@@ -194,6 +252,9 @@ func (e *Env) landed(ctx context.Context, t state.Topic, r state.Run, p pull) (L
 	err := state.EditRun(e.Dir, t.ID, func(r *state.Run) {
 		r.State, r.Squash, r.Tip = "merged", p.MergeCommit.OID, p.HeadRefOid
 		r.Title, r.LandedAt = t.Title, &now
+		if p.BaseRefName != t.Target {
+			r.Into = p.BaseRefName
+		}
 	})
 	e.event("landed", t.ID, "", "“"+t.Title+"” landed on "+t.Target)
 	res := Landed{PR: p.URL, State: "merged", Next: "Settle the finished threads, then run integrator clean.", Remove: []string{}, Kept: []string{}}

@@ -34,7 +34,7 @@ type Next struct {
 
 // Block is why a topic cannot go on.
 type Block struct {
-	Kind  string   `json:"kind"` // hold, you, conflict, failed, uncommitted, after or pr
+	Kind  string   `json:"kind"` // hold, you, conflict, failed, uncommitted, after, gone (what it came after) or pr
 	Topic string   `json:"topic"`
 	Agent string   `json:"agent"`
 	After string   `json:"after"`
@@ -150,7 +150,8 @@ func Ready(s Snapshot, doing map[int]Doing) []Agent {
 			}
 			run := s.Runs[t.ID]
 			b, stuck := blocked(s, t, run, nil, "")
-			stop = run.State != "" || stuck && forUser(b) > 0
+			// Another repo can take days, and its landing is news by itself.
+			stop = run.State != "" || stuck && (forUser(b) > 0 || Remote(b.After))
 			for _, d := range doing {
 				stop = stop || d.Topic == t.ID
 			}
@@ -166,6 +167,14 @@ func Ready(s Snapshot, doing map[int]Doing) []Agent {
 func (a Agent) Since() time.Time {
 	t, _ := time.Parse(time.RFC3339, a.UpdatedAt)
 	return t
+}
+
+// landed reports whether nothing has to land before a topic with this "after".
+func (s Snapshot) landed(after string) bool {
+	if Remote(after) {
+		return s.Linked[after].State == "merged"
+	}
+	return after == "" || s.Runs[after].State == "merged"
 }
 
 func forUser(b Block) int {
@@ -210,8 +219,11 @@ func blocked(s Snapshot, t Topic, run Run, members []Agent, now string) (Block, 
 			return b, true
 		}
 	}
-	if t.After != "" && s.Runs[t.After].State != "merged" {
+	if !s.landed(t.After) {
 		b.Kind, b.After = "after", t.After
+		if s.Linked[t.After].State == "gone" {
+			b.Kind = "gone"
+		}
 		return b, true
 	}
 	if run.State == "open" {

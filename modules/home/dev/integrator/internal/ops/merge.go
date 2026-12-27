@@ -110,7 +110,7 @@ func (e *Env) Merge(ctx context.Context, id string) (Merged, error) {
 		return res, errors.Join(err, state.EditRun(e.Dir, id, func(r *state.Run) { r.Conflict = res.Conflict }))
 	}
 
-	if t.After != "" {
+	if t.After != "" && !state.Remote(t.After) { // another repo has nothing to merge here
 		if ok, err := e.after(ctx, t, res.Path, merge); !ok || err != nil {
 			return finish(err)
 		}

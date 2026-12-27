@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	wt "github.com/DSestu/NixConfig/integrator/internal/git"
@@ -74,6 +75,12 @@ func (e *Env) Clean(ctx context.Context) (Cleaned, error) {
 		}
 		if !landed || !ours {
 			continue
+		}
+		for id := range e.Plan.Guests {
+			// T3 may not have answered for the other project.
+			if e.Plan.Worktrees[id] == w.Path && !slices.ContainsFunc(e.Snap.Agents, func(a state.Agent) bool { return a.ID == id }) {
+				why = "an agent of another repo works in it, and T3 Code does not say how it is"
+			}
 		}
 		if why == "" {
 			why, err = e.inUse(ctx, w.Path)

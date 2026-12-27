@@ -13,11 +13,9 @@ import (
 	"github.com/DSestu/NixConfig/integrator/internal/state"
 )
 
-// Actions is where clicks go. Token is made anew for each run and given only to the page.
+// Actions guards the clicks. Token is given only to the page.
 type Actions struct {
-	Dir   string
 	Token string
-	Kick  func()
 	Page  string // serve the page from this directory instead of the embedded copy
 }
 
@@ -26,28 +24,38 @@ func NewToken() string { return rand.Text() }
 
 // serve stores one click. Another site cannot send it: it would need the token, and the
 // browser asks permission for the custom header first, which is never given.
-func (a Actions) serve(w http.ResponseWriter, req *http.Request, s state.Snapshot) {
+func (a Actions) serve(w http.ResponseWriter, req *http.Request, h *Hub) {
 	if a.Token == "" || subtle.ConstantTimeCompare([]byte(req.Header.Get("X-Integrator-Token")), []byte(a.Token)) != 1 {
 		http.Error(w, "This page is out of date. Reload it.", http.StatusForbidden)
 		return
 	}
-	var r state.Request
+	var c struct {
+		Repo string `json:"repo"`
+		state.Request
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
+	if err := dec.Decode(&c); err != nil {
 		http.Error(w, "Bad request.", http.StatusBadRequest)
 		return
 	}
+	to, ok := h.find(c.Repo)
+	if !ok {
+		http.Error(w, "The integrator of this repo is not running, so nothing was changed.", http.StatusConflict)
+		return
+	}
+	r := c.Request
 	r.ID, r.At = rand.Text()[:10], time.Now()
-	if err := check(r, s); err != nil {
+	if err := check(r, to.snap); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	if err := state.EditControls(a.Dir, func(c *state.Controls) error { return apply(c, r) }); err != nil {
+	if err := state.EditControls(to.peer.Dir, func(c *state.Controls) error { return apply(c, r) }); err != nil {
 		http.Error(w, "Could not save: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	a.Kick()
+	h.Refresh()
+	h.kick(to.peer)
 	w.WriteHeader(http.StatusNoContent)
 }
 

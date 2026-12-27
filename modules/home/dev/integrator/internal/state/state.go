@@ -37,11 +37,25 @@ type Snapshot struct {
 	PredictError string        `json:"predictError"`
 	Plan         Plan          `json:"plan"`
 
-	Controls Controls        `json:"controls"`
-	Runs     map[string]Run  `json:"runs"`  // by topic id
-	Links    map[string]Link `json:"links"` // by topic id
-	Settings Settings        `json:"settings"`
-	Glance   Glance          `json:"glance"`
+	Controls Controls          `json:"controls"`
+	Runs     map[string]Run    `json:"runs"`   // by topic id
+	Links    map[string]Link   `json:"links"`  // by topic id
+	Linked   map[string]Linked `json:"linked"` // topics of other repos, by how "after" names them
+	Settings Settings          `json:"settings"`
+	Glance   Glance            `json:"glance"`
+
+	// Strangers holds, by thread id, the project of agents at home in other repos.
+	Strangers map[string]string `json:"-"`
+}
+
+// NewSnapshot returns a snapshot of a repo nobody has looked at yet.
+func NewSnapshot(repo, root, branch string) Snapshot {
+	return Snapshot{
+		Repo: repo, Root: root, DefaultBranch: branch,
+		Agents: []Agent{}, History: []Event{}, Overlaps: []git.Overlap{}, Plan: EmptyPlan(),
+		Controls: Controls{Holds: map[string]bool{}, ApproveSplits: map[string]bool{}, Pins: map[string]string{}, Requests: []Request{}},
+		Runs:     map[string]Run{}, Links: map[string]Link{}, Linked: map[string]Linked{}, Glance: Glance{Also: []Doing{}, Blocked: []Block{}, Ready: []string{}},
+	}
 }
 
 // Link says, from Git, which members are in the integration branch and which have taken it in.
@@ -70,6 +84,7 @@ type Agent struct {
 	Worktree       *git.Worktree `json:"worktree"`
 	SharedCheckout bool          `json:"sharedCheckout"`
 	Integrator     bool          `json:"integrator"` // the thread that runs the integrator itself
+	Guest          bool          `json:"guest"`      // its thread is at home in another repo
 }
 
 var busy = []string{"preparing", "queued", "starting", "running", "waiting"}

@@ -138,7 +138,7 @@ func TestBrief(t *testing.T) {
 	b := Brief(Snapshot{Agents: []Agent{
 		{ID: "open", Worktree: tree, LastMessage: "long"}, {ID: "settled", Settled: true, Worktree: tree},
 		{ID: "idle", Status: "idle"}, {ID: "me", Status: "running", Integrator: true},
-	}})
+	}}, []Other{})
 	if n := reflect.ValueOf(b.(map[string]any)["agents"]).Len(); n != 1 {
 		t.Errorf("%d agents", n)
 	}
@@ -181,5 +181,43 @@ func TestApplyObeysTheUser(t *testing.T) {
 		if strings.Contains(patch, `["r1"]`) && len(done) != 1 {
 			t.Errorf("done %v", done)
 		}
+	}
+}
+
+func TestGuests(t *testing.T) {
+	s := Snapshot{Agents: []Agent{{ID: "worktree:/w/a", Worktree: &git.Worktree{Path: "/w/a"}}}, Strangers: map[string]string{"far": "/home/dags"}}
+	apply := func(p Plan, in string) (Plan, error) {
+		p, _, err := p.Apply(strings.NewReader(in), s, time.Unix(1, 0))
+		return p, err
+	}
+	topic := `"topics":[{"id":"a","title":"A","target":"main","members":["far"]}]`
+	if _, err := apply(EmptyPlan(), "{"+topic+"}"); err == nil {
+		t.Error("a stranger without a worktree here joined a topic")
+	}
+	p, err := apply(EmptyPlan(), `{"worktrees":{"far":"/w/a"},`+topic+`}`)
+	if err != nil || p.Guests["far"] != "/home/dags" || p.Worktrees["far"] != "/w/a" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// Its own integrator has stopped, and T3 did not list it this time.
+	s.Strangers = nil
+	if p, err = apply(p, `{"summaries":{"far":"Builds the report"}}`); err != nil || p.Worktrees["far"] == "" {
+		t.Errorf("forgot the guest: %+v %v", p, err)
+	}
+	if p, err = apply(p, `{"worktrees":{"far":null},"topics":[]}`); err != nil || len(p.Guests)+len(p.Worktrees)+len(p.Summaries) != 0 {
+		t.Errorf("still a guest: %+v %v", p, err)
+	}
+}
+
+// A topic of another repo that waits for a reused id would take the new work for landed.
+func TestReusedTopic(t *testing.T) {
+	s := Snapshot{Agents: []Agent{{ID: "1", Worktree: &git.Worktree{Path: "/w/1"}}}, Runs: map[string]Run{"a": {State: "merged"}}}
+	in := `{"topics":[{"id":"a","title":"A","target":"main","members":["1"]}]}`
+	if _, _, err := EmptyPlan().Apply(strings.NewReader(in), s, time.Unix(1, 0)); err == nil || !strings.Contains(err.Error(), "landed before") {
+		t.Error(err)
+	}
+	p := EmptyPlan()
+	p.Topics = []Topic{{ID: "a", Title: "A", Target: "main", Members: []string{"1"}}}
+	if _, _, err := p.Apply(strings.NewReader(in), s, time.Unix(1, 0)); err != nil {
+		t.Error("a landed topic can't stay in the plan:", err)
 	}
 }

@@ -22,6 +22,7 @@ type Plan struct {
 	Subagents []Subagent         `json:"subagents"`
 	Decisions []Decision         `json:"decisions"`
 	Worktrees map[string]string  `json:"worktrees"` // by thread id, where T3 does not know the agent works elsewhere
+	Guests    map[string]string  `json:"guests"`    // by thread id, the T3 project of agents at home in another repo
 	UpdatedAt *time.Time         `json:"updatedAt"` // null until the first plan
 }
 
@@ -32,7 +33,7 @@ type Topic struct {
 	Members []string `json:"members"`
 	Branch  string   `json:"branch"` // integration branch, "" when one worktree goes straight to its PR
 	Target  string   `json:"target"`
-	After   string   `json:"after"` // topic that has to land first, or ""
+	After   string   `json:"after"` // topic that has to land first, "" or owner/repo:topic for one elsewhere
 	Why     string   `json:"why"`
 }
 
@@ -61,7 +62,7 @@ type Subagent struct {
 
 // EmptyPlan is a plan before the agent wrote one.
 func EmptyPlan() Plan {
-	return Plan{Topics: []Topic{}, Summaries: map[string]Summary{}, Subagents: []Subagent{}, Decisions: []Decision{}, Worktrees: map[string]string{}}
+	return Plan{Topics: []Topic{}, Summaries: map[string]Summary{}, Subagents: []Subagent{}, Decisions: []Decision{}, Worktrees: map[string]string{}, Guests: map[string]string{}}
 }
 
 type patch struct {
@@ -93,6 +94,19 @@ func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, []string, er
 			linked[a.Worktree.Path] = true
 		}
 	}
+	guests := map[string]string{}
+	for id, home := range p.Guests {
+		guests[id], known[id] = home, true // also while T3 does not answer
+	}
+	for id, path := range c.Worktrees {
+		if path == nil && guests[id] != "" {
+			delete(guests, id)
+			delete(known, id)
+		} else if path != nil && !known[id] && s.Strangers[id] != "" {
+			guests[id], known[id] = s.Strangers[id], true
+		}
+	}
+	p.Guests = guests
 	claims, err := claim(p.Worktrees, c.Worktrees, known, linked)
 	if err != nil {
 		return p, nil, err
@@ -111,6 +125,12 @@ func (p Plan) Apply(in io.Reader, s Snapshot, now time.Time) (Plan, []string, er
 		}
 		if err := errors.Join(checkHolds(old, p.Topics, s.Controls, known), checkTopics(p.Topics, known), checkPins(p.Topics, s.Controls.Pins)); err != nil {
 			return p, nil, err
+		}
+		for _, t := range p.Topics {
+			// Else a topic of another repo that waits for it would take it for landed.
+			if s.Runs[t.ID].State == "merged" && !slices.ContainsFunc(old, func(o Topic) bool { return o.ID == t.ID }) {
+				return p, nil, fmt.Errorf("topic %q has landed before: give new work a new id", t.ID)
+			}
 		}
 	}
 	if c.Subagents != nil {
@@ -227,6 +247,12 @@ func checkTopics(topics []Topic, known map[string]bool) error {
 			return fmt.Errorf("topic %q is listed twice", t.ID)
 		}
 		after[t.ID] = t.After
+		if Remote(t.After) {
+			if !ref.MatchString(t.After) {
+				return fmt.Errorf("topic %q: after is the id of a topic here, or owner/repo:topic-id", t.ID)
+			}
+			after[t.ID] = "" // CheckLinks follows it
+		}
 		if t.Title == "" || t.Target == "" || len(t.Members) == 0 {
 			return fmt.Errorf("topic %q: title, target and members are required", t.ID)
 		}
@@ -322,7 +348,7 @@ func ReadPlan(path string) (Plan, error) {
 }
 
 // Brief is the snapshot cut down to what planning needs: nothing finished, no long texts.
-func Brief(s Snapshot) any {
+func Brief(s Snapshot, others []Other) any {
 	type agent struct {
 		ID       string   `json:"id"`
 		Title    string   `json:"title"`
@@ -361,6 +387,6 @@ func Brief(s Snapshot) any {
 	return map[string]any{
 		"repo": s.Repo, "root": s.Root, "defaultBranch": s.DefaultBranch, "t3Error": s.T3Error,
 		"agents": agents, "overlaps": s.Overlaps, "plan": s.Plan,
-		"controls": s.Controls, "runs": s.Runs, "links": s.Links, "settings": s.Settings,
+		"controls": s.Controls, "runs": s.Runs, "links": s.Links, "linked": s.Linked, "others": others, "settings": s.Settings,
 	}
 }

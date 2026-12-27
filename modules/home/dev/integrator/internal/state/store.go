@@ -46,6 +46,7 @@ type Run struct {
 	Title    string     `json:"title"` // the topic's title when it landed: it may leave the plan
 	LandedAt *time.Time `json:"landedAt"`
 	Tip      string     `json:"tip"`    // last commit of the branch when it landed
+	Into     string     `json:"into"`   // the branch it was merged into, when that is not its target
 	Squash   string     `json:"squash"` // the commit it became on the target
 	Took     []string   `json:"took"`   // members whose work went into the branch
 	// Sync holds when each member was last asked to take in the branch.
@@ -119,7 +120,8 @@ func LockWait(ctx context.Context, path string) (func(), error) {
 	}
 }
 
-func readJSON(path string, v any) error {
+// ReadJSON fills v from path, and leaves it alone when there is no such file.
+func ReadJSON(path string, v any) error {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -149,7 +151,7 @@ func edit[T any](dir, name string, read func(string) (T, error), change func(*T)
 // ReadControls returns the stored controls; maps and lists are never nil.
 func ReadControls(dir string) (Controls, error) {
 	c := Controls{}
-	err := readJSON(filepath.Join(dir, "controls.json"), &c)
+	err := ReadJSON(filepath.Join(dir, "controls.json"), &c)
 	if c.Holds == nil {
 		c.Holds = map[string]bool{}
 	}
@@ -173,7 +175,7 @@ func EditControls(dir string, change func(*Controls) error) error {
 // ReadRuns returns the runs by topic id.
 func ReadRuns(dir string) (map[string]Run, error) {
 	runs := map[string]Run{}
-	err := readJSON(filepath.Join(dir, "runs.json"), &runs)
+	err := ReadJSON(filepath.Join(dir, "runs.json"), &runs)
 	return runs, err
 }
 
@@ -201,7 +203,7 @@ type Doing struct {
 // ReadDoing returns the running commands by process id, without those of processes that are gone.
 func ReadDoing(dir string) (map[int]Doing, error) {
 	m := map[int]Doing{}
-	err := readJSON(filepath.Join(dir, "doing.json"), &m)
+	err := ReadJSON(filepath.Join(dir, "doing.json"), &m)
 	for pid := range m {
 		// shortcut: a killed command stays while another process has its id, store the start time if that happens.
 		if syscall.Kill(pid, 0) != nil {
@@ -224,6 +226,6 @@ func EditSettings(dir string, change func(*Settings) error) error {
 // ReadSettings returns the repo's settings, empty when never confirmed.
 func ReadSettings(dir string) (Settings, error) {
 	var s Settings
-	err := readJSON(filepath.Join(dir, "settings.json"), &s)
+	err := ReadJSON(filepath.Join(dir, "settings.json"), &s)
 	return s, err
 }
