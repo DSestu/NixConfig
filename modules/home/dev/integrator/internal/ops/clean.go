@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	wt "github.com/DSestu/NixConfig/integrator/internal/git"
@@ -112,34 +114,34 @@ func (e *Env) cleanBranches(ctx context.Context, target string, gone map[string]
 	for _, w := range all {
 		used[w.Branch] = true
 	}
-	refs, err := git(ctx, e.Root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
-	if err != nil {
-		return err
+	// One call for all branches: a repo can have hundreds, and Git may be slow.
+	list := []string{"for-each-ref", "--format=%(objectname) %(refname)", "--no-merged=" + target}
+	for _, r := range e.Runs {
+		if r.State != "merged" || r.Tip == "" || !exists(ctx, e.Root, r.Tip) { // the commits of an old landing may be gone
+			continue
+		}
+		list = append(list, "--merged="+r.Tip)
+		if r.Branch != "" {
+			gone[r.Branch] = r.Tip
+		}
 	}
-	for _, line := range strings.Split(refs, "\n") {
-		head, ref, _ := strings.Cut(line, " ")
-		name := strings.TrimPrefix(ref, "refs/heads/")
-		if used[name] || name == "" {
+	if len(list) > 3 {
+		refs, err := git(ctx, e.Root, append(list, "refs/heads")...)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(refs, "\n") {
+			if head, ref, ok := strings.Cut(line, " "); ok {
+				gone[strings.TrimPrefix(ref, "refs/heads/")] = head
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(gone)) {
+		if used[name] {
 			continue
 		}
-		landed := gone[name] == head
-		for _, r := range e.Runs {
-			if landed || r.State != "merged" || r.Tip == "" {
-				continue
-			}
-			if name == r.Branch {
-				landed = r.Tip == head
-				continue
-			}
-			in, err := ancestor(ctx, e.Root, head, r.Tip)
-			if err != nil || !in {
-				continue // the commits of an old landing may be gone
-			}
-			old, err := ancestor(ctx, e.Root, head, target)
-			landed = err == nil && !old
-		}
-		if !landed {
-			continue
+		if head, err := git(ctx, e.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err != nil || head != gone[name] {
+			continue // already gone, or it has newer commits
 		}
 		// -D because a squash merge never looks merged to Git. The commits are in the PR.
 		if _, err := git(ctx, e.Root, "branch", "-D", "--", name); err != nil {
