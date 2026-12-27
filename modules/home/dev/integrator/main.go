@@ -10,8 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -25,14 +23,13 @@ import (
 	"github.com/DSestu/NixConfig/integrator/internal/state"
 	"github.com/DSestu/NixConfig/integrator/internal/t3"
 	"github.com/DSestu/NixConfig/integrator/internal/watch"
-	"github.com/DSestu/NixConfig/integrator/internal/web"
 )
 
 const usage = `usage: integrator <command> [--repo path]
   start [--port n] [--thread id] [--tailscale]
-                     watch the repo and serve the page (foreground); wake the
-                     integrator thread on news; share the page with your own
-                     Tailscale devices
+                     watch the repo (foreground) and wake the integrator thread
+                     on news; one page shows all watched repos, and one of their
+                     programs serves it; share it with your own Tailscale devices
   status [--json]    exit 0 if active, 1 if not
   state [--brief]    print the current snapshot, or only what planning needs
   update < patch     store topics, summaries, subagents, decisions (JSON)
@@ -87,14 +84,6 @@ func main() {
 	}
 }
 
-type runInfo struct {
-	PID       int       `json:"pid"`
-	URL       string    `json:"url"`
-	Tailnet   string    `json:"tailnetUrl"` // "" when not shared
-	Thread    string    `json:"thread"`
-	StartedAt time.Time `json:"startedAt"`
-}
-
 type repo struct{ root, name, dir string }
 
 // open resolves path to the main checkout, even from a linked worktree.
@@ -127,7 +116,7 @@ func run(args []string, out io.Writer) error {
 	rest := args[1:]
 	switch cmd {
 	case "start":
-		port = flags.Int("port", 4780, "port on 127.0.0.1")
+		port = flags.Int("port", 4780, "port of the shared page on 127.0.0.1")
 		thread = flags.String("thread", "", "T3 thread `id` of the integrator agent, woken on news")
 		share = flags.Bool("tailscale", false, "also serve to your own devices over Tailscale")
 	case "status":
@@ -176,13 +165,17 @@ func run(args []string, out io.Writer) error {
 	case "status":
 		return status(r, *asJSON, out)
 	case "state":
-		s, err := readState(r.dir)
+		s, err := state.ReadSnapshot(r.dir)
 		if err != nil {
 			return err
 		}
 		var v any = s
 		if *brief {
-			v = state.Brief(s)
+			others, err := state.Others(r.name)
+			if err != nil {
+				return err
+			}
+			v = state.Brief(s, others)
 		}
 		return json.NewEncoder(out).Encode(v)
 	case "update":
@@ -235,19 +228,19 @@ func run(args []string, out io.Writer) error {
 
 // active returns the current snapshot, which only a running watcher keeps true.
 func active(r repo) (state.Snapshot, error) {
-	on, err := locked(r.dir)
+	on, err := state.Locked(r.dir)
 	if err != nil {
 		return state.Snapshot{}, err
 	}
 	if !on {
 		return state.Snapshot{}, errors.New("not running: run integrator start first")
 	}
-	return readState(r.dir)
+	return state.ReadSnapshot(r.dir)
 }
 
 // kick has the watcher show a change at once; else it shows at the next refresh.
 func kick(r repo) {
-	if info, err := readRun(r.dir); err == nil && info.PID > 1 {
+	if info, err := state.ReadRun(r.dir); err == nil && info.PID > 1 {
 		_ = syscall.Kill(info.PID, syscall.SIGUSR1)
 	}
 }
@@ -293,27 +286,9 @@ func settings(r repo, test, quick string, out io.Writer) error {
 	return json.NewEncoder(out).Encode(s)
 }
 
-// locked reports whether a watcher holds the lock. The kernel drops it on any exit.
-func locked(dir string) (bool, error) {
-	f, err := os.Open(filepath.Join(dir, "lock"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	// Shared, so that two probes never see each other as a watcher.
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return true, nil
-	}
-	return false, err
-}
-
-// lock takes the exclusive lock. Go opens files close-on-exec, so children do not keep it.
-func lock(dir string) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+// lock takes the exclusive lock on path. Go opens files close-on-exec, so children do not keep it.
+func lock(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -328,18 +303,6 @@ func lock(dir string) (*os.File, error) {
 	return nil, err
 }
 
-func readState(dir string) (state.Snapshot, error) {
-	var s state.Snapshot
-	b, err := os.ReadFile(filepath.Join(dir, "state.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, errors.New("no state yet: run integrator start, or try again in a few seconds")
-	}
-	if err != nil {
-		return s, err
-	}
-	return s, json.Unmarshal(b, &s)
-}
-
 // update stores the agent's plan and has the watcher show it at once.
 // shortcut: two updates at the same time can lose one, lock when more than one agent plans.
 func update(r repo, in io.Reader, out io.Writer) error {
@@ -351,13 +314,28 @@ func update(r repo, in io.Reader, out io.Writer) error {
 	if s.Controls, err = state.ReadControls(r.dir); err != nil {
 		return err
 	}
-	path := filepath.Join(r.dir, "plan.json")
-	plan, err := state.ReadPlan(path)
+	others, err := state.Others(r.name)
 	if err != nil {
 		return err
 	}
-	plan, done, err := plan.Apply(in, s, time.Now())
+	s.Strangers = map[string]string{}
+	for _, o := range others {
+		for _, a := range o.Agents {
+			if !a.Guest {
+				s.Strangers[a.ID] = o.Root
+			}
+		}
+	}
+	path := filepath.Join(r.dir, "plan.json")
+	old, err := state.ReadPlan(path)
 	if err != nil {
+		return err
+	}
+	plan, done, err := old.Apply(in, s, time.Now())
+	if err != nil {
+		return err
+	}
+	if err := state.CheckLinks(r.name, old.Topics, plan.Topics); err != nil {
 		return err
 	}
 	if err := state.WriteJSON(path, plan); err != nil {
@@ -377,19 +355,10 @@ func update(r repo, in io.Reader, out io.Writer) error {
 	return nil
 }
 
-func readRun(dir string) (runInfo, error) {
-	var info runInfo
-	b, err := os.ReadFile(filepath.Join(dir, "run.json"))
-	if err != nil {
-		return info, err
-	}
-	return info, json.Unmarshal(b, &info)
-}
-
 func start(ctx context.Context, r repo, port int, thread string, share bool, out io.Writer) error {
-	f, err := lock(r.dir)
+	f, err := lock(filepath.Join(r.dir, "lock"))
 	if errors.Is(err, syscall.EWOULDBLOCK) {
-		info, _ := readRun(r.dir)
+		info, _ := state.ReadRun(r.dir)
 		return fmt.Errorf("already running for %s %s", r.name, info.URL)
 	}
 	if err != nil {
@@ -406,11 +375,20 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 	if err := state.EditSettings(r.dir, func(s *state.Settings) error { s.Told = nil; return nil }); err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	base, err := state.Base()
 	if err != nil {
-		return fmt.Errorf("cannot listen on port %d, pick another with --port: %w", port, err)
+		return err
 	}
-	defer ln.Close()
+	own, err := claimPage(base, port)
+	if err != nil {
+		return err
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if own != nil {
+		defer own.lock.Close()
+		defer own.ln.Close()
+		url = own.url()
+	}
 
 	ref := git.DefaultRef(ctx, r.root)
 	predictor, err := git.NewPredictor(r.root, filepath.Join(r.dir, "predict"))
@@ -431,7 +409,13 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 		Tip:      func(ctx context.Context, branch string) string { return git.Tip(ctx, r.root, branch) },
 		Ancestor: func(ctx context.Context, a, b string) (bool, error) { return git.Ancestor(ctx, r.root, a, b) },
 		Scan:     func(ctx context.Context, wt git.Worktree) git.Worktree { return git.Scan(ctx, wt, ref) },
-		Now:      time.Now,
+		Merged:   ops.PRMerged,
+		Viewed:   state.Viewed,
+		Repos: func() int {
+			peers, _ := state.Peers()
+			return len(slices.DeleteFunc(peers, func(p state.Peer) bool { return !p.Alive }))
+		},
+		Now: time.Now,
 	})
 	if err != nil {
 		return err
@@ -443,33 +427,17 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	addr := ln.Addr().(*net.TCPAddr)
-	var remote tailnet
-	if share {
-		// The local page is worth having even when sharing fails.
-		if remote, err = shareOnTailnet(ctx, addr.Port); err != nil {
-			fmt.Fprintln(out, "integrator: not shared over Tailscale:", err)
-		}
-	}
-	url := fmt.Sprintf("http://127.0.0.1:%d", addr.Port)
-	srv := &http.Server{
-		Handler:           guard(addr.Port, remote, web.Handler(w, web.Actions{Dir: r.dir, Token: web.NewToken(), Kick: w.Clicked, Page: devPage()})),
-		ReadHeaderTimeout: 5 * time.Second,
-		// Ends streaming requests on shutdown, which would otherwise wait for them.
-		BaseContext: func(net.Listener) context.Context { return ctx },
-	}
-	if err := state.WriteJSON(runFile, runInfo{os.Getpid(), url, remote.url, thread, time.Now()}); err != nil {
-		return err
-	}
-	defer os.Remove(runFile)
-	fmt.Fprintf(out, "integrator: watching %s at %s\n", r.name, url)
-	if remote.url != "" {
-		fmt.Fprintln(out, "integrator: your devices:", remote.url)
-	}
-
+	// Before run.json gives the process id away: unhandled, the signal ends the program.
 	kicks := make(chan os.Signal, 1)
 	signal.Notify(kicks, syscall.SIGUSR1)
 	defer signal.Stop(kicks)
+	info := state.RunInfo{PID: os.Getpid(), Repo: r.name, Root: r.root, URL: url, Thread: thread, Share: share, StartedAt: time.Now()}
+	if err := state.WriteJSON(runFile, info); err != nil {
+		return err
+	}
+	defer os.Remove(runFile)
+	fmt.Fprintf(out, "integrator: watching %s, page at %s\n", r.name, url)
+
 	go func() {
 		for {
 			select {
@@ -483,45 +451,44 @@ func start(ctx context.Context, r repo, port int, thread string, share bool, out
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	served := make(chan error, 1)
-	go func() { served <- srv.Serve(ln) }()
+	go func() {
+		if own == nil {
+			if own = waitPage(ctx, base, port); own == nil {
+				served <- nil
+				return
+			}
+		}
+		served <- own.serve(ctx)
+	}()
 
-	select {
-	case <-ctx.Done():
-		err = nil
-	case err = <-served:
-		cancel()
-	}
-	shut, stopShut := context.WithTimeout(context.Background(), 2*time.Second)
-	defer stopShut()
-	if srv.Shutdown(shut) != nil {
-		srv.Close()
-	}
+	err = <-served // ends early only when serving fails
+	cancel()
 	<-done
 	log.Print("stopped")
 	return err
 }
 
 func status(r repo, asJSON bool, out io.Writer) error {
-	active, err := locked(r.dir)
+	active, err := state.Locked(r.dir)
 	if err != nil {
 		return err
 	}
-	var info runInfo
+	var info state.RunInfo
 	if active {
-		info, _ = readRun(r.dir) // empty while it is still starting
+		info, _ = state.ReadRun(r.dir) // empty while it is still starting
 	}
 	switch {
 	case asJSON:
 		v := map[string]any{"active": active, "repo": r.name}
 		if active {
 			v["url"], v["pid"], v["startedAt"] = info.URL, info.PID, info.StartedAt
-			v["tailnetUrl"], v["thread"] = info.Tailnet, info.Thread
+			v["tailnetUrl"], v["thread"] = tailnetURL(info.URL), info.Thread
 		}
 		if err := json.NewEncoder(out).Encode(v); err != nil {
 			return err
 		}
 	case active:
-		fmt.Fprintf(out, "active: %s %s %s\n", r.name, info.URL, info.Tailnet)
+		fmt.Fprintf(out, "active: %s %s %s\n", r.name, info.URL, tailnetURL(info.URL))
 	default:
 		fmt.Fprintf(out, "inactive: %s\n", r.name)
 	}
@@ -542,15 +509,19 @@ func devPage() string {
 }
 
 func stop(r repo, out io.Writer) error {
-	active, err := locked(r.dir)
+	active, err := state.Locked(r.dir)
 	if err != nil {
 		return err
 	}
 	if !active {
 		fmt.Fprintln(out, "not running")
+		// Left by a crash: the page would go on showing it as stopped.
+		if err := os.Remove(filepath.Join(r.dir, "run.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 		return nil
 	}
-	info, err := readRun(r.dir)
+	info, err := state.ReadRun(r.dir)
 	if err != nil || info.PID <= 1 {
 		return errors.New("running, but its pid is not recorded yet: try again")
 	}
@@ -558,7 +529,7 @@ func stop(r repo, out io.Writer) error {
 		return fmt.Errorf("stop pid %d: %w", info.PID, err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if active, err = locked(r.dir); err != nil || !active {
+		if active, err = state.Locked(r.dir); err != nil || !active {
 			if err == nil {
 				fmt.Fprintln(out, "stopped")
 			}

@@ -27,6 +27,8 @@ var kinds = []struct{ key, text string }{
 	{"conflict", "%d new conflict(s)"},
 	{"finished", "%d finished agent(s)"},
 	{"late", "%d agent(s) that did not take in their branch"},
+	{"linked", "%d topic(s) of another repo that landed"},
+	{"gone", "%d topic(s) of another repo that are gone, though a topic here waits for them"},
 	{"stuck", "%d finished agent(s) whose work nobody lands"},
 }
 
@@ -62,6 +64,14 @@ func facts(s state.Snapshot, now time.Time) map[string]bool {
 		busy[a.ID] = a.Busy()
 	}
 	for _, t := range s.Plan.Topics {
+		if s.Runs[t.ID].State != "merged" {
+			switch s.Linked[t.After].State {
+			case "merged":
+				keys["linked:"+t.ID+" "+t.After] = true
+			case "gone":
+				keys["gone:"+t.ID+" "+t.After] = true
+			}
+		}
 		for agent, at := range s.Runs[t.ID].Sync {
 			// Ten minutes of work, not of waiting for the user or being finished.
 			if busy[agent] && slices.Contains(t.Members, agent) && now.Sub(at) > late && !slices.Contains(s.Links[t.ID].Synced, agent) {
@@ -104,7 +114,7 @@ func (w *Watcher) wake(ctx context.Context, s state.Snapshot, doing map[int]stat
 		kind, _, _ := strings.Cut(key, ":")
 		// The agent plans what is there when it starts the program, but a click from
 		// before a restart must not get lost, nor work that finished meanwhile.
-		if !k.seen[key] && (!first || kind == "request" || kind == "stuck") {
+		if !k.seen[key] && (!first || kind == "request" || kind == "stuck" || kind == "linked") {
 			tell(kind)
 		}
 	}

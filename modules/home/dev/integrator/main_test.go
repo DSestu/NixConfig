@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -123,7 +124,7 @@ func TestLifecycle(t *testing.T) {
 }
 
 func TestGuardLocal(t *testing.T) {
-	h := guard(4780, tailnet{}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	h := guard(4780, func() tailnet { return tailnet{} }, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	for host, want := range map[string]int{"127.0.0.1:4780": 200, "localhost:4780": 200, "evil.test:4780": 403} {
 		req := httptest.NewRequest("GET", "/api/state", nil)
 		req.Host = host
@@ -132,5 +133,81 @@ func TestGuardLocal(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("%s: %d", host, rec.Code)
 		}
+	}
+}
+
+// Two repos, one page: it survives the program that serves it, with the same address and token.
+func TestTakeover(t *testing.T) {
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		"XDG_STATE_HOME": filepath.Join(tmp, "state"), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+		"PATH": tmp + ":" + os.Getenv("PATH"),
+	} {
+		t.Setenv(k, v)
+	}
+	os.WriteFile(filepath.Join(tmp, "t3"), []byte("#!/bin/sh\necho '[]'\n"), 0o700)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	page := "http://127.0.0.1:" + port
+	get := func(path string) string {
+		res, err := http.Get(page + path)
+		if err != nil {
+			return ""
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	token := func() string {
+		_, rest, _ := strings.Cut(get("/"), `name="integrator-token" content="`)
+		token, _, _ := strings.Cut(rest, `"`)
+		return token
+	}
+	start := func(name string) *exec.Cmd {
+		root := filepath.Join(tmp, name)
+		if _, err := os.Stat(root); err != nil {
+			if out, err := exec.Command("git", "init", "-q", "-b", "main", root).CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+			// It has no commit, but it has a name of its own.
+			exec.Command("git", "-C", root, "remote", "add", "origin", "https://github.com/o/"+name).Run()
+		}
+		cmd := exec.Command(os.Args[0], "start", "--repo", root, "--port", port)
+		cmd.Env = append(os.Environ(), "INTEGRATOR_HELPER=1")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+		return cmd
+	}
+	first := start("one")
+	eventually(t, "first page", func() bool { return strings.Contains(get("/api/state"), `"o/one"`) })
+	start("two")
+	eventually(t, "both repos", func() bool { return strings.Contains(get("/api/state"), `"repos":["o/one","o/two"]`) })
+	secret := token()
+
+	first.Process.Kill()
+	first.Wait()
+	eventually(t, "takeover", func() bool { return strings.Contains(get("/api/state"), `"alive":false,"snapshot":{"repo":"o/one"`) })
+	if got := token(); got == "" || got != secret {
+		t.Errorf("the token changed from %q to %q", secret, got)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"status", "--repo", filepath.Join(tmp, "two")}, &out); err != nil || !strings.Contains(out.String(), page) {
+		t.Errorf("status: %q %v", out.String(), err)
+	}
+	// A crashed repo leaves the page when the user stops it.
+	if err := run([]string{"stop", "--repo", filepath.Join(tmp, "one")}, &out); err != nil {
+		t.Error(err)
+	}
+	if !strings.Contains(get("/api/state"), `"repos":["o/two"]`) {
+		t.Error("still shown after stop")
 	}
 }

@@ -11,21 +11,24 @@ import (
 	"github.com/DSestu/NixConfig/integrator/internal/state"
 )
 
-type fixed struct{ s state.Snapshot }
-
-func (f fixed) Current() state.Snapshot { return f.s }
-func (f fixed) Subscribe() (<-chan state.Snapshot, func()) {
-	return make(chan state.Snapshot), func() {}
-}
-
 func TestActions(t *testing.T) {
-	dir, kicks := t.TempDir(), 0
-	s := state.Snapshot{Agents: []state.Agent{{ID: "a"}, {ID: "me", Integrator: true}}, Plan: state.EmptyPlan()}
+	kicks := 0
+	s := state.NewSnapshot("o/r", "/r", "main")
+	s.Agents = []state.Agent{{ID: "a"}, {ID: "me", Integrator: true}}
 	s.Plan.Topics = []state.Topic{{ID: "one"}, {ID: "two"}}
 	s.Plan.Decisions = []state.Decision{{ID: "q", Options: []string{"Yes", "No"}}}
-	h := Handler(fixed{s}, Actions{Dir: dir, Token: "secret", Kick: func() { kicks++ }})
+	base := newBase(t)
+	dir, other, dead := base.add(s, 11, true), base.add(state.NewSnapshot("o/other", "", ""), 12, true), base.add(state.NewSnapshot("o/dead", "", ""), 13, false)
+	hub := &Hub{Kick: func(pid int) {
+		if pid != 11 {
+			t.Errorf("woke %d", pid)
+		}
+		kicks++
+	}}
+	hub.Refresh()
+	h := Handler(hub, Actions{Token: "secret"})
 	post := func(token, body string) int {
-		req := httptest.NewRequest(http.MethodPost, "/api/action", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/api/action", strings.NewReader(strings.Replace(body, "{", `{"repo":"o/r",`, 1)))
 		if token != "" {
 			req.Header.Set("X-Integrator-Token", token)
 		}
@@ -45,6 +48,10 @@ func TestActions(t *testing.T) {
 		{"secret", `{"kind":"decide","decision":"q","option":"Maybe"}`, 409},
 		{"secret", `{"kind":"delete","agent":"a"}`, 409},
 		{"secret", `{"kind":"pause","shell":"x"}`, 400},
+		{"secret", `{"repo":"o/other","kind":"hold","topic":"one"}`, 409},
+		{"secret", `{"repo":"o/dead","kind":"pause","agent":"a"}`, 409},
+		{"secret", `{"repo":"../o-r","kind":"pause","agent":"a"}`, 409},
+		{"secret", `{"repo":"","kind":"pause","agent":"a"}`, 409},
 	} {
 		if got := post(c.token, c.body); got != c.want {
 			t.Errorf("%s: %d, want %d", c.body, got, c.want)
@@ -78,6 +85,15 @@ func TestActions(t *testing.T) {
 	if !c.Holds["one"] || c.Holds["two"] || c.Pins["a"] != "two" || !c.ApproveSplits["one"] || kicks != 9 {
 		t.Errorf("%+v, %d kicks", c, kicks)
 	}
+	for _, d := range []string{other, dead} {
+		if _, err := os.Stat(filepath.Join(d, "controls.json")); err == nil {
+			t.Errorf("a click reached %s", d)
+		}
+	}
+	// It counts on the page before the watcher has looked again.
+	if r, _ := hub.find("o/r"); !r.snap.Controls.Holds["one"] {
+		t.Error("the page has to wait for the next refresh")
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if !strings.Contains(rec.Body.String(), `content="secret"`) {
@@ -85,7 +101,7 @@ func TestActions(t *testing.T) {
 	}
 
 	// Development: edits show without a rebuild.
-	h = Handler(fixed{s}, Actions{Token: "secret", Page: dir})
+	h = Handler(hub, Actions{Token: "secret", Page: dir})
 	for _, text := range []string{"one {{token}}", "two {{token}}"} {
 		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(text), 0o600); err != nil {
 			t.Fatal(err)

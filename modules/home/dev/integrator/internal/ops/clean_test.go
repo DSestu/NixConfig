@@ -12,9 +12,9 @@ import (
 )
 
 func TestClean(t *testing.T) {
-	f := setup(t, "DSestu/r", "landed", "open", "dirty", "env", "server", "unlanded", "more", "empty", "question")
+	f := setup(t, "DSestu/r", "landed", "open", "dirty", "env", "server", "unlanded", "more", "guest", "empty", "question")
 	f.write("repo/.git/info/exclude", ".env\ncache/\n")
-	members := []string{"landed", "open", "dirty", "env", "server", "more"}
+	members := []string{"landed", "open", "dirty", "env", "server", "more", "guest"}
 	f.Plan.Topics = []state.Topic{f.topic("one", members...)}
 	for _, a := range append(members, "unlanded") {
 		f.commit(a, a, a)
@@ -48,7 +48,9 @@ func TestClean(t *testing.T) {
 	kept := f.Snap.Agents[:0]
 	for _, a := range f.Snap.Agents {
 		a.Settled = a.ID != "open"
-		if a.ID != "empty" { // a worktree no thread claims, without any work yet
+		if a.ID == "guest" { // at home in another repo, which T3 did not list
+			f.Plan.Guests, f.Plan.Worktrees = map[string]string{"guest": "/elsewhere"}, map[string]string{"guest": a.Worktree.Path}
+		} else if a.ID != "empty" { // a worktree no thread claims, without any work yet
 			kept = append(kept, a)
 		}
 	}
@@ -67,7 +69,7 @@ func TestClean(t *testing.T) {
 	if got := strings.Join(names, " "); got != "landed question one" && got != "one landed question" {
 		t.Errorf("removed %q", got)
 	}
-	why := map[string]string{"open": "not settled", "dirty": "not committed", "env": ".env differs", "server": "still runs"}
+	why := map[string]string{"open": "not settled", "dirty": "not committed", "env": ".env differs", "server": "still runs", "guest": "another repo"}
 	for _, k := range res.Kept {
 		name := filepath.Base(k.Path)
 		if want := why[name]; want == "" || !strings.Contains(k.Why, want) {
@@ -84,7 +86,7 @@ func TestClean(t *testing.T) {
 		}
 	}
 	branches := f.git("repo", "for-each-ref", "--format=%(refname:short)", "refs/heads")
-	if got, want := strings.Fields(branches), "backup/old main work/dirty work/empty work/env work/more work/open work/server work/unlanded"; strings.Join(got, " ") != want {
+	if got, want := strings.Fields(branches), "backup/old main work/dirty work/empty work/env work/guest work/more work/open work/server work/unlanded"; strings.Join(got, " ") != want {
 		t.Errorf("branches left:\n got %v\nwant %s", got, want)
 	}
 	if out := f.git("repo", "ls-remote", "--heads", "origin"); strings.Contains(out, "integration") || !strings.Contains(out, "main") {

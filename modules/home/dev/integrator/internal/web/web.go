@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"os"
 	"time"
-
-	"github.com/DSestu/NixConfig/integrator/internal/state"
 )
 
 //go:embed page
@@ -20,14 +18,8 @@ var files embed.FS
 // Keeps idle connections open, and notices viewers that left.
 const heartbeat = 20 * time.Second
 
-// Source provides snapshots.
-type Source interface {
-	Current() state.Snapshot
-	Subscribe() (<-chan state.Snapshot, func())
-}
-
 // Handler serves the page, GET /api/state, GET /api/events and POST /api/action.
-func Handler(src Source, act Actions) http.Handler {
+func Handler(h *Hub, act Actions) http.Handler {
 	page, err := fs.Sub(files, "page")
 	if err != nil {
 		panic(err) // the directory is embedded at build time
@@ -46,31 +38,35 @@ func Handler(src Source, act Actions) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(bytes.Replace(index, []byte("{{token}}"), []byte(act.Token), 1))
 	})
-	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, req *http.Request) { act.serve(w, req, src.Current()) })
+	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, req *http.Request) { act.serve(w, req, h) })
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(src.Current())
+		h.Refresh()
+		all, _ := h.since(0)
+		_ = json.NewEncoder(w).Encode(all)
 	})
-	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, req *http.Request) { stream(w, req, src) })
+	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, req *http.Request) { stream(w, req, h) })
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "SAMEORIGIN") // no clicks through another site's frame
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cache-Control", "no-store") // embedded files carry no date, so a rebuild must not look unchanged
+		head := w.Header()
+		head.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'")
+		head.Set("X-Content-Type-Options", "nosniff")
+		head.Set("X-Frame-Options", "SAMEORIGIN") // no clicks through another site's frame
+		head.Set("Referrer-Policy", "no-referrer")
+		head.Set("Cache-Control", "no-store") // embedded files carry no date, so a rebuild must not look unchanged
 		mux.ServeHTTP(w, req)
 	})
 }
 
-func stream(w http.ResponseWriter, req *http.Request, src Source) {
+func stream(w http.ResponseWriter, req *http.Request, h *Hub) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	out := http.NewResponseController(w)
-	updates, cancel := src.Subscribe()
+	news, cancel := h.subscribe()
 	defer cancel()
-	if out.Flush() != nil {
+	// Another integrator may take over the page within a second or two.
+	if _, err := fmt.Fprint(w, "retry: 1000\n\n"); err != nil || out.Flush() != nil {
 		return
 	}
+	seen := 0
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()
 	for {
@@ -80,9 +76,11 @@ func stream(w http.ResponseWriter, req *http.Request, src Source) {
 			return
 		case <-beat.C:
 			_, err = fmt.Fprint(w, ": alive\n\n")
-		case s := <-updates:
+		case <-news:
+			var u update
 			var b []byte
-			if b, err = json.Marshal(s); err == nil {
+			u, seen = h.since(seen)
+			if b, err = json.Marshal(u); err == nil {
 				_, err = fmt.Fprintf(w, "data: %s\n\n", b)
 			}
 		}

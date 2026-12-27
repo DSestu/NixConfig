@@ -13,7 +13,10 @@ const FILE = { A: "added", M: "modified", D: "deleted", R: "renamed", T: "type c
 const LOOSE = "~loose"; // the column of agents without a topic; no topic id looks like this
 const MIN = 60000, HOUR = 60 * MIN;
 
-let snapshot = null;
+const repos = new Map(); // name -> { alive, snapshot, model }, in the order of the lanes
+let snapshot = null; // of the open repo; within() lends it to another one
+let shown = ""; // the open repo
+let chosen = ""; // repo the user opened; "" follows whatever needs the user
 let lost = false;
 let source = null;
 let toastTimer = 0;
@@ -29,8 +32,19 @@ const phone = () => width() <= 520;
 
 // ---- talking to the server
 
+const many = () => repos.size > 1;
+const dead = () => repos.get(snapshot.repo)?.alive === false; // its program crashed
+function within(name, work) {
+  const keep = [snapshot, model];
+  ({ snapshot, model } = repos.get(name));
+  try { return work(); } finally { [snapshot, model] = keep; }
+}
+const lastPart = (name) => name.split("/").pop();
+// Two owners can have a repo of the same name.
+const nameOf = (name) => ([...repos.keys()].some((n) => n !== name && lastPart(n) === lastPart(name)) ? name : lastPart(name));
+
 // Clicks are only useful while somebody can act on them.
-const canAct = () => !lost && snapshot.agents.some((a) => a.integrator && !a.settled);
+const canAct = () => !lost && !dead() && snapshot.agents.some((a) => a.integrator && !a.settled);
 const asked = (match) => snapshot.controls.requests.find((r) => Object.entries(match).every(([k, v]) => (Array.isArray(v) ? v.includes(r[k]) : r[k] === v)));
 const unanswered = (decisions) => decisions.filter((d) => !asked({ decision: d.id }));
 const runOf = (topic) => snapshot.runs[topic] || {};
@@ -43,7 +57,7 @@ async function act(control, request) {
     const res = await fetch("api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Integrator-Token": document.querySelector("meta[name=integrator-token]").content },
-      body: JSON.stringify(request),
+      body: JSON.stringify({ repo: snapshot.repo, ...request }),
     });
     if (!res.ok) throw new Error((await res.text()).trim());
     toast("");
@@ -88,7 +102,7 @@ function button(className, focus, click, ...children) {
   return b;
 }
 
-const send = (text, focus, request) => { const b = button("do", focus, () => act(b, request), text); return b; };
+const send = (text, focus, request) => { const { repo } = snapshot, b = button("do", focus, () => act(b, { repo, ...request }), text); return b; };
 
 function setText(node, text) {
   if (node.textContent !== text) node.textContent = text;
@@ -161,6 +175,14 @@ const providerOf = (a) => (/claude/i.test(a.provider) ? "Claude" : /cursor/i.tes
 const wants = (a) => a.needsYou || a.asks !== "";
 const wish = (a) => (a.needsReason === "failed" ? REASON.failed : a.asks || REASON[a.needsReason] || "Needs you");
 const topicTitle = (id) => snapshot.plan.topics.find((t) => t.id === id)?.title || id;
+// A topic can come after one of another repo, written as owner/repo:topic.
+const remote = (after) => after.includes(":");
+const linked = (after) => snapshot.linked[after] || { repo: after.split(":")[0], topic: after.split(":")[1], title: after.split(":")[1], state: "" };
+const afterTitle = (after) => (remote(after) ? `${linked(after).title} (${nameOf(linked(after).repo)})` : topicTitle(after));
+const afterLanded = (after) => (remote(after) ? linked(after) : runOf(after)).state === "merged";
+// An agent that works in two repos asks once, in the repo it is at home.
+const askers = () => snapshot.agents.filter((a) => wants(a) && !(a.guest && [...repos.values()].some((r) => r.snapshot !== snapshot && r.snapshot.agents.some((x) => x.id === a.id && !x.guest))));
+const questions = () => askers().length + unanswered(snapshot.plan.decisions).length;
 
 function groupOf(a) {
   if (wants(a)) return "needs";
@@ -194,9 +216,10 @@ function testShare(run) {
 }
 
 const hues = new Map();
-function hueOf(id, live) {
+function hueOf(topic, live) {
+  const key = (x) => `${snapshot.repo} ${x}`, id = key(topic);
   if (!hues.has(id)) {
-    const used = new Set(live.map((x) => hues.get(x)));
+    const used = new Set(live.map((x) => hues.get(key(x))));
     hues.set(id, [1, 2, 3, 4, 5].find((h) => !used.has(h)) || (hues.size % 5) + 1);
   }
   return hues.get(id);
@@ -245,7 +268,7 @@ function buildModel() {
     topics.push({
       ...t, run, members, joined, cards: pairUp(cards), stage, tests, landed, held: Boolean(holds[t.id]) && !landed, hue: hueOf(t.id, live),
       events: events.filter((e) => e.joined || rest-- > 0), decisions: snapshot.plan.decisions.filter((d) => d.topic === t.id),
-      first: !landed && t.after && runOf(t.after).state !== "merged" ? topicTitle(t.after) : "",
+      first: !landed && t.after && !afterLanded(t.after) ? afterTitle(t.after) : "",
     });
   }
   const placed = new Set(topics.flatMap((t) => t.members.map((a) => a.id)));
@@ -288,6 +311,23 @@ function current() {
   const has = (test) => columns.find(test)?.id;
   if (columns.some((t) => t.id === picked)) return picked;
   return has((t) => t.cards.some((c) => c.mood === "you") || unanswered(t.decisions).length) ?? has((t) => t.cards.some((c) => overlapsOf(c.a, true).length)) ?? has((t) => t.id === snapshot.glance.now.doing?.topic) ?? has((t) => t.cards.some((c) => c.mood === "work")) ?? columns[0]?.id;
+}
+
+// How much a repo deserves to be the open one.
+function urgency() {
+  const cards = model.columns.flatMap((t) => t.cards);
+  if (questions()) return 4;
+  if (cards.some((c) => overlapsOf(c.a, true).length)) return 3;
+  if (snapshot.glance.now.kind === "command") return 2;
+  return cards.some((c) => c.mood === "work") ? 1 : 0;
+}
+
+function openRepo() {
+  if (repos.has(chosen)) return chosen;
+  // Nothing moves away under the pointer or the focus, nor for a tie.
+  if (repos.has(shown) && $("open").matches(":hover, :focus-within")) return shown;
+  const names = [...repos.keys()], score = new Map(names.map((n) => [n, within(n, urgency)])), best = Math.max(...score.values());
+  return score.get(shown) === best ? shown : names.find((n) => score.get(n) === best);
 }
 
 const chosenOf = (t) => t.members.find((a) => a.id === open) || t.cards[0]?.a || t.members[0];
@@ -374,11 +414,11 @@ const uptake = () => (snapshot.agents.some((a) => a.integrator && BUSY.has(a.sta
 
 function choice(d) {
   const chosen = asked({ decision: d.id })?.option || "";
-  const box = el("li", "choice", el("div", "", el("b", "", d.title), d.detail, chosen && el("div", "", `You chose “${chosen}”. ${uptake()}`)));
+  const box = el("li", "choice", el("div", "", el("b", "", d.title), many() && el("div", "from", nameOf(snapshot.repo)), d.detail, chosen && el("div", "", `You chose “${chosen}”. ${uptake()}`)));
   box.classList.toggle("answered", Boolean(chosen));
-  box.dataset.flip = `choice ${d.id}`;
+  box.dataset.flip = `choice ${snapshot.repo} ${d.id}`;
   box.append(el("div", "acts", ...d.options.map((o, i) => {
-    const b = send(o, `decide ${d.id} ${o}`, { kind: "decide", decision: d.id, option: o });
+    const b = send(o, `decide ${snapshot.repo} ${d.id} ${o}`, { kind: "decide", decision: d.id, option: o });
     if (i === 0 && !chosen) b.classList.add("main");
     b.setAttribute("aria-pressed", String(chosen === o));
     b.disabled = !canAct();
@@ -662,95 +702,191 @@ function drawColumn(c) {
 
 const STEPS = [10, 15, 30, 60, 120, 180, 240, 360].map((m) => m * MIN);
 
+const LANE = 4; // topics a lane shows, so that one busy repo does not push the others away
+
+// What the map shows of one repo. Called within() it.
+function laneOf(name) {
+  const { topics, loose } = model, now = Date.now();
+  const landed = Object.values(snapshot.runs).filter((r) => r.landedAt && now - msOf(r.landedAt) < 14 * HOUR).sort((a, b) => a.landedAt.localeCompare(b.landedAt));
+  const calls = (t) => t.cards.filter((c) => c.mood === "you").length + unanswered(t.decisions).length;
+  const note = (t) => (calls(t) ? "needs you" : t.landed ? "landed" : t.held ? "held by you" : t.tests ? "testing" : t.first && remote(t.after) ? `waits for ${nameOf(linked(t.after).repo)}` : t.run.pr ? "PR open" : t.members.length > 1 ? `${t.joined.length} of ${t.members.length} in` : "");
+  let rows = [
+    ...topics.map((t) => ({ t, id: t.id, title: t.title, note: note(t), hue: t.hue, you: calls(t) > 0, busy: t.cards.some((c) => c.mood === "work") || t.tests, after: t.first && remote(t.after) ? t.after : "" })),
+    ...loose.filter((c) => c.mood !== "idle").slice(0, 3).map((c) => ({ c, id: LOOSE, agent: c.a.id, title: titleOf(c.a), note: c.mood === "you" ? "needs you" : "no topic yet", hue: 0, you: c.mood === "you", busy: true, after: "" })),
+  ];
+  const all = rows.length;
+  if (many() && all > LANE) rows = rows.map((r, i) => [r, (r.you ? 0 : r.busy || r.after ? 1 : 2) * 100 + i]).sort((a, b) => a[1] - b[1]).slice(0, LANE).map(([r]) => r);
+  const { now: at } = snapshot.glance;
+  return {
+    name, rows, landed, more: all - rows.length, asks: questions(), target: topics[0]?.target || snapshot.defaultBranch, dead: dead(),
+    pose: poseOf(at), at: at.doing?.topic, says: el("span", "says", ...nowText(at, snapshot.glance.blocked[0])),
+    starts: rows.flatMap((r) => (r.t ? r.t.members : [r.c.a])).map((a) => msOf(a.startedAt)).concat(landed.map((r) => msOf(r.landedAt))),
+  };
+}
+
 function drawMap() {
   const nav = $("map"), art = nav.querySelector("svg"), box = nav.querySelector("div"), now = Date.now();
-  const { topics, loose } = model;
-  nav.hidden = topics.length === 0;
+  const all = many(), lanes = [...repos.keys()].map((name) => within(name, () => laneOf(name)));
+  nav.hidden = !all && lanes[0].rows.every((r) => !r.t);
+  nav.classList.toggle("many", all);
   if (nav.hidden) return;
   const W = width(), p = phone(), n = narrow(), sel = current();
-  const landed = Object.values(snapshot.runs).filter((r) => r.landedAt && now - msOf(r.landedAt) < 14 * HOUR).sort((a, b) => a.landedAt.localeCompare(b.landedAt));
-  const extra = loose.filter((c) => c.mood !== "idle").slice(0, 3);
-  const starts = [...topics.flatMap((t) => t.members), ...extra.map((c) => c.a)].map((a) => msOf(a.startedAt)).concat(landed.map((r) => msOf(r.landedAt))).filter(Number.isFinite);
+  const starts = lanes.flatMap((l) => l.starts).filter(Number.isFinite);
   // At most a day: what is older comes in from the left edge.
   const t0 = Math.max(now - 24 * HOUR, Math.min(now - HOUR, ...starts) - 5 * MIN);
-  const xl = p ? 12 : 28, xr = W - (p ? 8 : 28), xNow = Math.round(xl + (xr - xl) * (p ? 0.42 : 0.6)), row = p ? 38 : 36;
-  const X = (t) => Math.max(-10, xl + ((Math.min(t, now) - t0) / (now - t0)) * (xNow - xl));
-  const yMain = landed.length ? (n ? 62 : 92) : 46, rowY = (i) => yMain + (p ? 36 : 38) + i * row;
-  const height = rowY(topics.length + extra.length - 1) + 26;
-  const mainW = p ? 10 : 16;
+  const left = !all || p ? 0 : n ? 208 : W > 1500 ? 330 : 290; // the names of the repos
+  const xl = left + (p ? 12 : all ? 14 : 28), xr = W - (p ? 8 : 28), xNow = Math.round(xl + (xr - xl) * (p ? 0.42 : all ? 0.52 : 0.6)), row = p ? 38 : 36;
+  const X = (t) => Math.max(all && !p ? xl : -10, xl + ((Math.min(t, now) - t0) / (now - t0)) * (xNow - xl));
+  const mainW = all ? (p ? 7 : 10) : p ? 10 : 16;
+
+  let y = all ? 28 : 0;
+  for (const l of lanes) {
+    l.top = y;
+    l.main = all ? y + (p ? 66 : 32) : l.landed.length ? (n ? 62 : 92) : 46;
+    l.y = (i) => l.main + (all ? 32 : p ? 36 : 38) + i * row;
+    const last = l.rows.length + (l.more ? 1 : 0) - 1;
+    l.bottom = all ? Math.max(last < 0 ? l.main + 16 : l.y(last) + 22, y + (p ? 0 : last < 0 ? 56 : 92)) : l.y(last) + 26;
+    y = l.bottom + (all ? 6 : 0);
+    // The lowest topic turns to main last, so that no line crosses another.
+    const spread = Math.min(p ? 16 : 44, (xr - xNow) / 3 / l.rows.length);
+    l.rows.forEach((r, i) => { r.lane = l; r.i = i; r.xe = xr - (l.rows.filter((x) => x.t).length - 1 - i) * spread - (p ? 8 : 30); });
+  }
+  const height = all ? y : lanes[0].bottom;
+
+  // A topic lands left of the one that waits for it, and the topics above it move along.
+  const ties = [];
+  if (!p) for (const l of lanes) for (const r of l.rows) {
+    if (!r.after) continue;
+    const [repo, id] = r.after.split(":"), first = lanes.find((x) => x.name === repo)?.rows.find((x) => x.t && x.id === id && !x.t.landed);
+    if (first) ties.push({ first, then: r });
+  }
+  for (let turn = 0; turn < ties.length; turn++) for (const { first, then } of ties) {
+    const gap = n ? 40 : 104;
+    if (first.xe <= then.xe - gap) continue;
+    first.xe = Math.max(xNow + 70, then.xe - gap);
+    for (const r of first.lane.rows) if (r.i < first.i) r.xe = Math.min(r.xe, first.xe - (first.i - r.i) * 16);
+  }
+
   nav.style.height = `${height}px`;
   art.replaceChildren();
-
-  const label = (cls, x, y, ...text) => { const s = el("span", `at ${cls}`, ...text); s.style.left = `${x}px`; s.style.top = `${y}px`; labels.push(s); return s; };
   const labels = [];
+  const label = (cls, x, top, ...text) => { const s = el("span", `at ${cls}`, ...text); s.style.left = `${x}px`; s.style.top = `${top}px`; labels.push(s); return s; };
+  if (all) { const l = lanes.find((x) => x.name === shown); svg("rect", { x: p ? 4 : 12, y: l.top, width: W - (p ? 8 : 24), height: l.bottom - l.top, rx: 10, fill: "var(--channel)", opacity: 0.6 }, art); }
   const step = STEPS.find((s) => (now - t0) / s <= (p ? 3 : 6)) || STEPS.at(-1);
   const shift = new Date(now).getTimezoneOffset() * MIN;
   for (let t = Math.ceil((t0 - shift) / step) * step + shift; X(t) < xNow - (p ? 40 : 52); t += step) {
-    svg("path", { d: `M${X(t)} 24V${height}`, stroke: "var(--channel)", "stroke-width": 1.5 }, art);
+    svg("path", { d: `M${X(t)} 24V${height}`, stroke: all ? "var(--line)" : "var(--channel)", "stroke-width": all ? 1 : 1.5, opacity: all ? 0.5 : 1 }, art);
     label("tick", Math.max(20, X(t)), 2, hhmm(t));
   }
-  svg("rect", { x: xNow, y: 26, width: W - xNow, height: height - 26, fill: mix("var(--ink)", 5, "var(--ground)") }, art);
+  svg("rect", { x: xNow, y: 26, width: W - xNow, height: height - 26, fill: mix("var(--ink)", 5, all ? "transparent" : "var(--ground)") }, art);
   label("tick now", xNow, 2, "now");
-  label("target", W - (p ? 8 : 24), yMain - 32, topics[0].target);
-  outline(art, `M${xNow} ${yMain}H${W}`, mainW, "var(--ink)", "var(--ground)");
-  solid(art, `M0 ${yMain}H${xNow}`, mainW, "var(--ink)");
+  for (const l of lanes) within(l.name, () => drawLane(l, { W, p, n, all, X, xl, xr, xNow, t0, now, mainW, art, label }));
+
+  const used = []; // so that two arrows never read as one
+  for (const { first, then } of ties) {
+    let x = first.xe + 14;
+    while (used.some((u) => Math.abs(u - x) < 16)) x += 16;
+    used.push(x);
+    const from = first.lane.main, to = then.lane.y(then.i), down = to > from ? 1 : -1;
+    svg("path", { d: `M${x} ${from + 9 * down}V${to - 10 * down}`, fill: "none", stroke: "var(--ink)", "stroke-width": 2.5, "stroke-dasharray": "1 7", "stroke-linecap": "round" }, art);
+    svg("path", { d: `M${x - 6} ${to - 15 * down}L${x} ${to - 8 * down}L${x + 6} ${to - 15 * down}`, fill: "none", stroke: "var(--ink)", "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round" }, art);
+    if (!n) label("lead", x + 9, down > 0 ? to - 28 : to + 8, "lands first");
+  }
+
+  const room = (all && !p ? Math.min(W, ...lanes.flatMap((l) => l.rows.map((r) => r.xe - 14))) : W) - xNow - 10;
+  const place = (b, l, i) => { b.style.left = `${xNow}px`; b.style.top = `${l.y(i) - 14}px`; b.style.maxWidth = `${Math.max(110, room)}px`; return b; };
+  const tag = (l, r) => {
+    const b = place(button(`tag${r.you ? " you" : ""}${r.after ? " waits" : ""}`, `tag ${l.name} ${r.id} ${r.agent || ""}`, () => choose(r.id, r.agent, l.name), el("b", "", r.title), el("span", "", r.note)), l, r.i);
+    b.title = r.after ? within(l.name, () => `${r.title} waits until ${afterTitle(r.after)} has landed`) : "";
+    b.style.setProperty("--hue", `var(--h${r.hue})`);
+    if (!r.agent) b.setAttribute("aria-current", String(l.name === shown && r.id === sel));
+    return b;
+  };
+  const head = (l) => {
+    const b = button(`lane${l.dead ? " dead" : ""}`, `lane ${l.name}`, () => choose(null, null, l.name), el("b", "", nameOf(l.name)), l.asks > 0 && el("i", "", `${l.asks}`), l.says);
+    if (l.asks) b.querySelector("i").setAttribute("aria-label", `${plural(l.asks, "question")} for you`);
+    b.setAttribute("aria-current", String(l.name === shown));
+    Object.assign(b.style, { top: `${l.top}px`, width: p ? "calc(100% - 8px)" : `${left - 12}px`, height: p ? "54px" : `${l.bottom - l.top}px` });
+    return b;
+  };
+  rebuild(box, [W, Math.floor(now / MIN), sel, shown, height, lanes.map((l) => [l.name, all && l.says.textContent, l.dead, l.asks, l.more, l.top, l.rows.map((r) => [r.id, r.title, r.note, r.hue, r.after, r.agent, r.you, r.xe]), l.landed])], () => [
+    ...labels,
+    ...lanes.flatMap((l) => [
+      all && head(l), ...l.rows.map((r) => tag(l, r)),
+      l.more > 0 && place(button("tag more", `more ${l.name}`, () => choose(null, null, l.name), `and ${l.more} more`), l, l.rows.length),
+    ]),
+  ]);
+  placeMinis(all ? lanes : [], xNow, p);
+}
+
+function drawLane(l, { W, p, n, all, X, xl, xr, xNow, t0, now, mainW, art, label }) {
+  const { main, landed, rows } = l, ink = l.dead ? "var(--line)" : "var(--ink)", bg = "var(--ground)", x0 = all && !p ? xl : 0;
+  label("target", W - (p ? 8 : 24), main - (all ? 27 : 32), l.target);
+  outline(art, `M${xNow} ${main}H${W - (all ? 24 : 0)}`, mainW, ink, bg);
+  solid(art, `M${x0} ${main}H${xNow}`, mainW, ink);
 
   let lastX = -99;
+  const topics = rows.filter((r) => r.t).map((r) => r.t);
   const hueOfRun = (r) => { const id = Object.keys(snapshot.runs).find((k) => snapshot.runs[k] === r); return `var(--h${topics.find((t) => t.id === id)?.hue ?? 0})`; };
   landed.forEach((r, i) => {
     const x = X(msOf(r.landedAt)), hue = hueOfRun(r), number = /\/pull\/(\d+)/.exec(r.pr)?.[1];
-    const dot = svg("circle", { cx: x, cy: yMain, r: mainW / 2 + 3, fill: hue, stroke: "var(--ground)", "stroke-width": 3, "data-landed": r.pr }, art);
+    const dot = svg("circle", { cx: x, cy: main, r: mainW / 2 + 3, fill: hue, stroke: "var(--ground)", "stroke-width": 3, "data-landed": `${l.name} ${r.pr}` }, art);
     svg("title", {}, dot).textContent = r.title;
-    if (n) { if (x - lastX > 40 && x < xNow - 24) { label("tick", x, yMain - 30, number ? `#${number}` : ""); lastX = x; } return; }
+    if (all) return; // no room for names; the history has them
+    if (n) { if (x - lastX > 40 && x < xNow - 24) { label("tick", x, main - 30, number ? `#${number}` : ""); lastX = x; } return; }
     const high = i % 2 === landed.length % 2;
-    svg("path", { d: `M${x} ${yMain - 9}V${yMain - (high ? 37 : 18)}`, stroke: hue, "stroke-width": 2 }, art);
-    label("land", Math.max(x + 12, 170), yMain - (high ? 56 : 36), el("b", "", r.title.length > 26 ? `${r.title.slice(0, 25)}…` : r.title), number ? ` #${number}` : "");
+    svg("path", { d: `M${x} ${main - 9}V${main - (high ? 37 : 18)}`, stroke: hue, "stroke-width": 2 }, art);
+    label("land", Math.max(x + 12, 170), main - (high ? 56 : 36), el("b", "", r.title.length > 26 ? `${r.title.slice(0, 25)}…` : r.title), number ? ` #${number}` : "");
   });
 
-  topics.forEach((t, i) => {
-    const y = rowY(i), hue = `var(--h${t.hue})`, k = p ? 0.28 : 0.36, lanes = p ? 7 : 9;
+  for (const { t, c, i, xe } of rows) {
+    const y = l.y(i);
+    if (c) { solid(art, `M${X(msOf(c.a.startedAt) || t0)} ${y}H${xNow}`, 5, c.mood === "you" ? "var(--you)" : "var(--h0)"); continue; }
+    const hue = `var(--h${t.hue})`, k = p ? 0.28 : 0.36, gap = p ? 7 : 9;
     const people = [...t.members].slice(0, 5), widths = people.map((a) => thick(size(a), k)), total = widths.reduce((a, b) => a + b + 1, -1);
-    const spread = Math.min(p ? 16 : 44, (xr - xNow) / 3 / topics.length), xe = xr - (topics.length - 1 - i) * spread - (p ? 8 : 30);
-    if (t.landed) solid(art, `M${X(msOf(t.run.landedAt))} ${y}V${yMain}`, Math.min(9, total), hue);
+    if (t.landed) solid(art, `M${X(msOf(t.run.landedAt))} ${y}V${main}`, Math.min(9, total), hue);
     else {
-      outline(art, `M${xNow} ${y}H${xe - 14}Q${xe} ${y} ${xe} ${y - 14}V${yMain + mainW / 2}`, Math.max(4, Math.min(16, total)), hue, "var(--ground)");
+      outline(art, `M${xNow} ${y}H${xe - 14}Q${xe} ${y} ${xe} ${y - 14}V${main + mainW / 2}`, Math.max(4, Math.min(16, total)), hue, bg);
       if (t.held) solid(art, `M${xe - 22} ${y - 9}V${y + 9}`, 7, "var(--you)");
     }
     let off = -total / 2;
     people.forEach((a, j) => {
-      const w = widths[j], own = y + (j - (people.length - 1) / 2) * lanes, shared = y + off + w / 2, x = X(msOf(a.startedAt) || t0);
+      const w = widths[j], own = y + (j - (people.length - 1) / 2) * gap, shared = y + off + w / 2, x = X(msOf(a.startedAt) || t0);
       off += w + 1;
       const end = t.landed ? X(msOf(t.run.landedAt)) : xNow, isIn = t.joined.includes(a), needs = wants(a);
       const join = isIn && t.events.find((e) => e.joined && e.agent === a.id)?.at;
       const xj = join ? Math.min(X(msOf(join)), end - 12) : 0;
-      const color = needs ? "var(--you)" : isIn ? hue : mix(hue, 48, "var(--ground)");
+      const color = needs ? "var(--you)" : isIn ? hue : mix(hue, 48, bg);
       solid(art, xj > x + 28 ? `M${x} ${own}H${xj - 26}C${xj - 4} ${own} ${xj - 12} ${shared} ${xj + 12} ${shared}H${end}` : `M${x} ${own}H${end}`, w, color);
-      if (groupOf(a) === "working") moving(art, `M${Math.max(x, xNow - 130)} ${own}H${end}`, Math.min(2, w / 2), hue);
+      if (groupOf(a) === "working" && !l.dead) moving(art, `M${Math.max(x, xNow - 130)} ${own}H${end}`, Math.min(2, w / 2), hue);
       if (msOf(a.startedAt) > t0) svg("circle", { cx: x, cy: own, r: Math.max(3, w / 2 + 1.5), fill: color }, art);
     });
-    if (t.cards.some((c) => overlapsOf(c.a, true).length)) svg("circle", { cx: xNow - (p ? 12 : 14), cy: y + 4, r: 6, fill: "var(--clash)", stroke: "var(--ground)", "stroke-width": 2 }, art);
-  });
-  extra.forEach((c, i) => { const y = rowY(topics.length + i); solid(art, `M${X(msOf(c.a.startedAt) || t0)} ${y}H${xNow}`, 5, c.mood === "you" ? "var(--you)" : "var(--h0)"); });
+    if (t.cards.some((x) => overlapsOf(x.a, true).length)) svg("circle", { cx: xNow - (p ? 12 : 14), cy: y + 4, r: 6, fill: "var(--clash)", stroke: "var(--ground)", "stroke-width": 2 }, art);
+  }
+}
 
-  const note = (t) => { const calls = t.cards.filter((c) => c.mood === "you").length + unanswered(t.decisions).length; return calls ? "needs you" : t.landed ? "landed" : t.held ? "held by you" : t.tests ? "testing" : t.run.pr ? "PR open" : t.members.length > 1 ? `${t.joined.length} of ${t.members.length} in` : ""; };
-  const tag = (id, title, text, hue, i, you, agent) => {
-    const b = button(`tag${you ? " you" : ""}`, `tag ${id} ${agent || ""}`, () => choose(id, agent), el("b", "", title), el("span", "", text));
-    b.style.left = `${xNow}px`;
-    b.style.top = `${rowY(i) - 14}px`;
-    b.style.maxWidth = `${W - xNow - 10}px`;
-    b.style.setProperty("--hue", `var(--h${hue})`);
-    if (!agent) b.setAttribute("aria-current", String(id === sel));
-    return b;
-  };
-  rebuild(box, [W, Math.floor(now / MIN), sel, height, topics.map((t) => [t.id, t.title, note(t), t.hue]), landed, extra.map((c) => [c.a.id, titleOf(c.a), c.mood])], () => [
-    ...labels,
-    ...topics.map((t, i) => tag(t.id, t.title, note(t), t.hue, i, note(t) === "needs you")),
-    ...extra.map((c, i) => tag(LOOSE, titleOf(c.a), c.mood === "you" ? "needs you" : "no topic yet", 0, topics.length + i, c.mood === "you", c.a.id)),
-  ]);
+// Every repo has its own Weaver: at the topic it works on, else beside the name.
+const minis = new Map();
+function placeMinis(lanes, xNow, p) {
+  for (const [name, m] of minis) if (!lanes.some((l) => l.name === name)) { m.remove(); minis.delete(name); }
+  for (const l of lanes) {
+    let m = minis.get(l.name);
+    if (!m) {
+      m = el("div", "who mini");
+      m.setAttribute("aria-hidden", "true");
+      minis.set(l.name, m);
+      $("map").append(m);
+    }
+    const r = POSE_AT.has(l.pose) && l.rows.find((x) => x.t && x.id === l.at);
+    paintPose(m, l.pose);
+    m.style.setProperty("--hue", `var(--h${r ? r.hue : 0})`);
+    m.style.transform = r ? `translate(${xNow - (p ? 52 : 74)}px, ${l.y(r.i) - 24}px)` : `translate(${p ? 8 : 20}px, ${l.top + 4}px)`;
+    if (!m.classList.contains("placed")) requestAnimationFrame(() => m.classList.add("placed"));
+  }
 }
 
 function draw() {
-  if (!snapshot || !width()) return;
+  if (!repos.size || !width()) return;
   drawMap();
   for (const c of cols.values()) drawColumn(c);
   placeWho();
@@ -786,7 +922,7 @@ function pulse(c, delay = 0) {
 }
 
 function animate(before) {
-  if (!lively() || !before.nodes.size) return;
+  if (!before || !lively() || !before.nodes.size) return;
   const after = measure();
   for (const [key, now] of after.nodes) {
     const was = before.nodes.get(key);
@@ -855,9 +991,10 @@ function land(c) {
 // ---- the page
 
 // The clicked topic grows while the others give way.
-function choose(topic, agent) {
+function choose(topic, agent, repo = shown) {
+  chosen = many() ? repo : "";
   picked = topic;
-  open = agent || (narrow() ? null : open);
+  open = agent || (narrow() || repo !== shown ? null : open);
   tie = null;
   const go = () => { render(); reveal(topic); };
   if (!document.startViewTransition || !lively()) { go(); return; }
@@ -871,7 +1008,7 @@ function choose(topic, agent) {
 }
 
 function reveal(topic) {
-  const box = $("cols"), node = cols.get(topic)?.node;
+  const box = $("cols"), node = cols.get(topic)?.node || (many() && $("open"));
   if (!node) return;
   if (box.scrollWidth > box.clientWidth) node.scrollIntoView({ block: "nearest", inline: "nearest" });
   // On a phone the map can fill the screen: show what the tap opened.
@@ -885,7 +1022,7 @@ const agentName = (id) => { const a = snapshot.agents.find((x) => x.id === id); 
 const VERB = { merge: "Merging ", sync: "Sharing the work of ", test: "Testing ", blame: "Finding what broke ", land: "Landing " };
 const STEP = { queue: "waits for another test run, ", push: "opens the pull request, ", checks: "waits for the checks, ", merge: "merges the pull request, " };
 const STOPPED = { t3: "T3 Code is not answering", missing: "its thread is gone", settled: "its thread is settled" };
-const NEWS = { request: ["click", "of yours"], worktree: ["new worktree"], untold: ["agent", "to inform"], conflict: ["new conflict"], finished: ["finished agent"], late: ["agent", "to remind"], stuck: ["finished agent", "to land"] };
+const NEWS = { request: ["click", "of yours"], linked: ["topic", "landed in another repo"], gone: ["topic", "gone from another repo"], worktree: ["new worktree"], untold: ["agent", "to inform"], conflict: ["new conflict"], finished: ["finished agent"], late: ["agent", "to remind"], stuck: ["finished agent", "to land"] };
 
 function blockText(b) {
   const t = strong(topicTitle(b.topic));
@@ -895,7 +1032,8 @@ function blockText(b) {
     case "conflict": return [t, ` has a conflict in ${base(b.files[0] || "a file")}, the integrator resolves it`];
     case "failed": return [t, " has failing tests"];
     case "uncommitted": return [t, " waits until ", strong(agentName(b.agent)), " has committed"];
-    case "after": return [t, " waits until ", strong(topicTitle(b.after)), " has landed"];
+    case "after": return [t, " waits until ", strong(afterTitle(b.after)), " has landed"];
+    case "gone": return [t, " waits for ", strong(afterTitle(b.after)), ", which is gone. The integrator plans again"];
     default: return [t, " has a pull request that is not merged yet"];
   }
 }
@@ -908,6 +1046,7 @@ function doingText({ command, topic, step, at }) {
 function nowText({ kind, reason, doing, news, count }, first) {
   const soft = (...text) => el("span", "", " ", ...text);
   if (lost) return ["Stopped", soft("no contact with the integrator")];
+  if (dead()) return ["Stopped", soft("its program has crashed. Start it again from its thread")];
   if (kind === "stopped") return ["Stopped", soft(STOPPED[reason])];
   if (kind === "you") return ["Waiting for your answer"];
   if (kind === "command") return doingText(doing);
@@ -933,10 +1072,10 @@ function icon(...paths) {
 }
 
 function renderGlance() {
-  const { now, also, next, blocked } = snapshot.glance, stop = lost || now.kind === "stopped";
+  const { now, also, next, blocked } = snapshot.glance, stop = lost || dead() || now.kind === "stopped";
   const shown = blocked.slice(0, 3);
   const names = [...snapshot.plan.topics.map((t) => t.title), ...snapshot.agents.map((a) => a.title)];
-  rebuild($("now"), [lost, now, names, blocked[0], now.kind === "thinking" && snapshot.agents.find((a) => a.integrator)?.activity], () => nowText(now, blocked[0]));
+  rebuild($("now"), [snapshot.repo, lost, dead(), now, names, blocked[0], now.kind === "thinking" && snapshot.agents.find((a) => a.integrator)?.activity], () => nowText(now, blocked[0]));
   rebuild($("then"), [stop, also, next, blocked, names], () => (stop ? [] : [
     ...also.map((d) => el("p", "", icon("M12 7L33 20L12 33Z"), el("span", "", ...doingText(d)))),
     next && el("p", "", icon("M6 20H34M22 8L34 20L22 32"), el("span", "", ...nextText(next))),
@@ -947,21 +1086,28 @@ function renderGlance() {
 }
 
 function renderAsks() {
-  const box = $("asks"), calls = snapshot.agents.filter(wants).sort((x, y) => (waitingSince(x) || "").localeCompare(waitingSince(y) || ""));
-  const { decisions } = snapshot.plan, columnOf = (a) => model.columns.find((t) => t.members.some((m) => m.id === a.id));
-  rebuild(box, [calls.map((a) => [a.id, titleOf(a), wish(a), waitingSince(a), a.link, columnOf(a)?.title]), decisions, decisions.map((d) => asked({ decision: d.id })?.option), canAct(), uptake()], () => {
-    const rows = calls.map((a) => {
-      const col = columnOf(a);
-      const name = col ? button("", `say ${a.id}`, () => choose(col.id, a.id), titleOf(a)) : el("span", "", titleOf(a));
-      const li = el("li", "ask", icon("M4 9Q4 4 9 4H31Q36 4 36 9V25Q36 30 31 30H19L10 37V30H9Q4 30 4 25Z", "M15.5 14Q16 10 20 10T24.5 14Q24.5 17 20 18.500", "M20 24.2V24.3"), el("div", "", strong(wish(a)), el("p", "", a.integrator ? "The integrator" : name, col && !col.loose ? `, ${col.title}` : "")), stamp(waitingSince(a), "ago"), answer(a));
-      li.dataset.flip = `ask ${a.id}`;
-      return li;
-    });
-    return [...decisions.map(choice), ...rows, !rows.length && !decisions.length && el("li", "calm", "Nothing needs you.")];
+  const box = $("asks"), rows = [];
+  for (const repo of repos.keys()) within(repo, () => {
+    const { decisions } = snapshot.plan;
+    for (const d of decisions) rows.push({ repo, at: "", key: [d, asked({ decision: d.id })?.option, canAct(), uptake()], open: !asked({ decision: d.id }), make: () => choice(d) });
+    for (const a of askers()) {
+      const col = model.columns.find((t) => t.members.some((m) => m.id === a.id)), at = waitingSince(a) || "";
+      rows.push({ repo, at: at || "~", key: [a.id, titleOf(a), wish(a), at, a.link, col?.title], open: true, make: () => question(a, col, repo) });
+    }
   });
-  const n = calls.length + unanswered(decisions).length;
-  box.toggleAttribute("data-many", calls.length + decisions.length > 3);
-  document.title = `${n ? `(${n}) ` : ""}${snapshot.repo.split("/").pop()} integrator`;
+  rows.sort((x, y) => x.at.localeCompare(y.at)); // the integrators' own decisions first
+  rebuild(box, [many(), rows.map((r) => [r.repo, r.key])], () => (rows.length ? rows.map((r) => within(r.repo, r.make)) : [el("li", "calm", "Nothing needs you.")]));
+  const n = rows.filter((r) => r.open).length;
+  box.toggleAttribute("data-many", rows.length > 3);
+  document.title = `${n ? `(${n}) ` : ""}${many() ? "Integrators" : `${lastPart(snapshot.repo)} integrator`}`;
+}
+
+function question(a, col, repo) {
+  const name = a.integrator ? "The integrator" : col ? button("", `say ${repo} ${a.id}`, () => choose(col.id, a.id, repo), titleOf(a)) : el("span", "", titleOf(a));
+  const from = [col && !col.loose && col.title, many() && nameOf(repo)].filter(Boolean).map((x) => `, ${x}`).join("");
+  const li = el("li", "ask", icon("M4 9Q4 4 9 4H31Q36 4 36 9V25Q36 30 31 30H19L10 37V30H9Q4 30 4 25Z", "M15.5 14Q16 10 20 10T24.5 14Q24.5 17 20 18.500", "M20 24.2V24.3"), el("div", "", strong(wish(a)), el("p", "", name, from)), stamp(waitingSince(a), "ago"), answer(a));
+  li.dataset.flip = `ask ${repo} ${a.id}`;
+  return li;
 }
 
 function renderDone() {
@@ -993,12 +1139,13 @@ const POSES = {
   stopped: [group({ transform: "rotate(-14) translate(0 6)" }, line("M-16 15L-22 34M-5 16L-7 36M7 16L8 36M17 15L24 32"), HEAD, line("M-13 -13l8 8m0 -8l-8 8M5 -13l8 8m0 -8l-8 8", "face"))],
 };
 const POSE = { merge: "merge", sync: "merge", test: "test", blame: "test", land: "land" };
+const POSE_AT = new Set(Object.values(POSE)); // the poses that have a place
+const poseOf = ({ kind, doing }) => (lost || dead() || kind === "stopped" ? "stopped" : kind === "command" ? POSE[doing.command] : ["thinking", "soon", "waiting"].includes(kind) ? "think" : "idle");
 const paint = (parts, parent) => parts.forEach(([tag, attrs, ...inner]) => paint(inner, svg(tag, attrs, parent)));
 
 // Weaver sits in the column of the topic. A narrow column only has room for a small copy, so the big one stays in the banner.
 function placeWho() {
-  const { now: { kind, doing }, also } = snapshot.glance;
-  const pose = lost || kind === "stopped" ? "stopped" : kind === "command" ? POSE[doing.command] : ["thinking", "soon", "waiting"].includes(kind) ? "think" : "idle";
+  const { now, also } = snapshot.glance, { kind, doing } = now, pose = poseOf(now);
   const c = POSE[doing?.command] === pose && cols.get(doing.topic), far = Boolean(c?.at && !c.roomy);
   seat($("who"), pose, c, !far);
   const spots = new Map(); // topic -> pose, for the small copies
@@ -1017,12 +1164,15 @@ function placeWho() {
   }
 }
 
+function paintPose(who, pose) {
+  if (who.dataset.pose === pose) return;
+  who.dataset.pose = pose;
+  who.replaceChildren();
+  paint(POSES[pose], svg("svg", { viewBox: "-50 -50 100 100" }, who));
+}
+
 function seat(who, pose, c, inside) {
-  if (who.dataset.pose !== pose) {
-    who.dataset.pose = pose;
-    who.replaceChildren();
-    paint(POSES[pose], svg("svg", { viewBox: "-50 -50 100 100" }, who));
-  }
+  paintPose(who, pose);
   inside = inside && c?.at;
   const at = (inside ? c.node : $("dock")).getBoundingClientRect(), page = document.body.getBoundingClientRect();
   let x = at.left + at.width / 2, y = at.top + at.height / 2, scale = at.width / 132;
@@ -1050,7 +1200,8 @@ function renderHealth() {
   document.body.toggleAttribute("data-lost", lost);
   // A page that knows nothing new must not look alive.
   document.body.toggleAttribute("data-frozen", lost || Boolean(snapshot?.t3Error));
-  if (lost && snapshot) { renderGlance(); placeWho(); }
+  $("cols").toggleAttribute("data-frozen", Boolean(snapshot && dead()));
+  if (lost && snapshot) { renderGlance(); draw(); }
 }
 
 function renderFolds() {
@@ -1066,10 +1217,24 @@ function renderFolds() {
 }
 
 function render() {
+  if (!repos.size) { renderHealth(); return; }
+  for (const [name, r] of repos) r.model = within(name, buildModel);
+  const next = openRepo(), before = next === shown && measure();
+  if (next !== shown) {
+    // Topics of two repos can have the same id.
+    for (const c of cols.values()) c.node.remove();
+    cols.clear();
+    if (next !== chosen) open = null;
+    tie = null;
+    shown = next;
+  }
+  ({ snapshot, model } = repos.get(shown));
   renderHealth();
-  if (!snapshot) return;
-  const before = measure();
-  model = buildModel();
+  // With several repos, what one integrator does belongs to the open part of the page.
+  const bar = $("bar"), home = many() ? $("open") : document.body;
+  if (bar.parentNode !== home) home.prepend(bar);
+  bar.classList.toggle("small", many());
+  setText($("which"), many() ? nameOf(shown) : "");
   $("main").setAttribute("aria-busy", "false");
   setText($("repo"), snapshot.repo);
   setText($("predict"), snapshot.predictError ? "Some worktrees could not be compared, so conflicts may be missing." : "");
@@ -1087,7 +1252,15 @@ function render() {
 function connect() {
   source?.close();
   source = new EventSource("api/events");
-  source.onmessage = (e) => { lost = false; snapshot = JSON.parse(e.data); render(); };
+  source.onmessage = (e) => {
+    lost = false;
+    const update = JSON.parse(e.data);
+    for (const r of update.changed) repos.set(r.snapshot.repo, r);
+    const now = update.repos.filter((n) => repos.has(n)).map((n) => [n, repos.get(n)]);
+    repos.clear();
+    for (const [n, r] of now) repos.set(n, r);
+    render();
+  };
   source.onopen = () => { lost = false; renderHealth(); };
   source.onerror = () => {
     lost = true;

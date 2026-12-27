@@ -776,7 +776,9 @@ a repo: who does what in which worktree, and who is waiting for you. Say
 worktrees, merges related work into `integration/*` branches, runs the full
 tests once on the combined work, and lands one PR per topic: squash-merged in
 your own repos, left open elsewhere. Starting it is your consent for that. With `--tailscale` the page is reachable
-from your other devices, for your own Tailscale account only. See
+from your other devices, for your own Tailscale account only.
+Start one per repo: they share the page, and a topic can wait for one of another
+repo to land. See
 [`docs/spec-integrator.md`](docs/spec-integrator.md).
 
 **`sesh`** is the session picker behind `ctrl-g` and `prefix+S`, over

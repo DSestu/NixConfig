@@ -30,6 +30,11 @@ type fake struct {
 	overlaps         []git.Overlap
 	sent             []string
 	candidates       []git.Worktree
+	viewed           bool
+	repos            int
+	away             map[string][]map[string]any // threads of other projects
+	merged           bool
+	asked            int
 	inside           string // the one commit the integration branch contains
 }
 
@@ -54,6 +59,9 @@ func (f *fake) run(_ context.Context, _, _ string, args ...string) ([]byte, erro
 	}
 	if args[1] == "list" {
 		defer f.mu.Unlock()
+		if home := args[len(args)-1]; home != "/r" {
+			return json.Marshal(f.away[home])
+		}
 		return json.Marshal(f.rows)
 	}
 	f.shows[args[2]]++
@@ -76,6 +84,9 @@ func (f *fake) watcher(t *testing.T, dir string) *Watcher {
 		Repo: "o/r", Root: "/r", StateDir: dir, DefaultRef: "refs/heads/main",
 		T3:       t3.Client{Run: f.run},
 		Now:      func() time.Time { return f.now },
+		Merged:   func(context.Context, state.Linked) (bool, error) { f.asked++; return f.merged, nil },
+		Viewed:   func() bool { return f.viewed },
+		Repos:    func() int { return f.repos },
 		Tip:      func(context.Context, string) string { return "tip" },
 		Ancestor: func(_ context.Context, a, b string) (bool, error) { return a == f.inside && b == "tip", nil },
 		Predict: func(_ context.Context, w []git.Worktree) ([]git.Overlap, error) {
@@ -108,7 +119,7 @@ func TestLimits(t *testing.T) {
 	f := newFake(10)
 	f.rows = append(f.rows, map[string]any{"threadId": "done", "settled": true})
 	w := f.watcher(t, t.TempDir())
-	_, leave := w.Subscribe()
+	f.viewed = true
 	f.tick(w)
 	if len(f.shows) != 10 || f.shows["0"] != 1 || f.maxSeen > 4 || f.maxSeen < 2 {
 		t.Errorf("shows %v, parallel %d", f.shows, f.maxSeen)
@@ -134,14 +145,13 @@ func TestLimits(t *testing.T) {
 		t.Errorf("after 30s: %v", f.scans)
 	}
 	// After a minute a busy thread is read again, but only for a viewer.
-	leave()
+	f.viewed = false
 	f.now = f.now.Add(detailEvery)
 	f.tick(w)
 	if f.shows["0"] != 1 {
 		t.Errorf("read with nobody looking: %v", f.shows)
 	}
-	_, leave = w.Subscribe()
-	defer leave()
+	f.viewed = true
 	f.tick(w)
 	if f.shows["0"] != 2 {
 		t.Errorf("not read for a viewer: %v", f.shows)
@@ -187,25 +197,28 @@ func TestT3Down(t *testing.T) {
 	}
 }
 
-func TestClicked(t *testing.T) {
-	f, dir := newFake(1), t.TempDir()
-	w := f.watcher(t, dir)
-	ch, cancel := w.Subscribe()
-	defer cancel()
+func TestInterval(t *testing.T) {
+	f := newFake(1)
+	w := f.watcher(t, t.TempDir())
 	f.tick(w)
-	<-ch
-	click := func(c *state.Controls) error { c.Holds["one"] = true; return nil }
-	if err := state.EditControls(dir, click); err != nil {
-		t.Fatal(err)
-	}
-	w.Clicked() // no tick in between
-	select {
-	case got := <-ch:
-		if !got.Controls.Holds["one"] || len(got.Agents) == 0 {
-			t.Errorf("snapshot after a click: %+v", got)
+	for _, c := range []struct {
+		viewed bool
+		repos  int
+		status string
+		want   time.Duration
+	}{
+		{false, 1, "running", idleInterval},
+		{true, 1, "completed", Interval},
+		{true, 2, "completed", idleInterval},
+		{true, 2, "running", Interval},
+		{true, 4, "running", 12 * time.Second},
+		{true, 9, "running", 14 * time.Second},
+	} {
+		f.viewed, f.repos, f.rows[0]["status"] = c.viewed, c.repos, c.status
+		f.tick(w)
+		if got := w.interval(); got != c.want {
+			t.Errorf("%+v: %v", c, got)
 		}
-	default:
-		t.Error("the page has to wait for the next refresh")
 	}
 }
 
@@ -230,17 +243,22 @@ func TestGlance(t *testing.T) {
 	if err := state.EditDoing(dir, func(m map[int]state.Doing) { m[os.Getpid()] = state.Doing{Command: "test", At: f.now} }); err != nil {
 		t.Fatal(err)
 	}
-	ch, cancel := w.Subscribe()
-	defer cancel()
 	f.tick(w)
-	if got := <-ch; got.Glance.Now.Kind != "command" || got.Glance.Now.Doing.Command != "test" {
+	got := w.Current()
+	if got.Glance.Now.Kind != "command" || got.Glance.Now.Doing.Command != "test" {
 		t.Errorf("%+v", got.Glance)
 	}
+	stored := func() os.FileInfo {
+		info, err := os.Stat(filepath.Join(dir, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	before := stored()
 	w.Tick(ctx) // at the same time, because the clock is part of a snapshot
-	select {
-	case got := <-ch:
-		t.Errorf("a command that just goes on is no news: %+v", got.Glance)
-	default:
+	if !os.SameFile(before, stored()) {
+		t.Error("a command that just goes on is no news")
 	}
 }
 
@@ -258,30 +276,82 @@ func TestClaimedWorktree(t *testing.T) {
 	}
 }
 
-func TestPublishOnChangeAndSlowSubscriber(t *testing.T) {
+func TestPublishOnChange(t *testing.T) {
 	f := newFake(1)
 	f.down = errors.New("refused")
 	w := f.watcher(t, t.TempDir())
-	ch, cancel := w.Subscribe()
-	defer cancel()
 	f.tick(w)
-	<-ch
+	before := w.Current().GeneratedAt
 	f.tick(w)
-	select {
-	case <-ch:
+	if !w.Current().GeneratedAt.Equal(before) {
 		t.Error("published without a change")
-	default:
 	}
 	f.down = nil
-	f.tick(w) // nobody reads these: the loop must not block
 	f.rows[0]["status"] = "failed"
 	f.tick(w)
-	if got := <-ch; got.Agents[0].Status != "failed" {
+	if got := w.Current(); got.Agents[0].Status != "failed" || got.GeneratedAt.Equal(before) {
 		t.Errorf("stale value: %+v", got.Agents[0])
 	}
-	late, cancelLate := w.Subscribe()
-	defer cancelLate()
-	if got := <-late; got.Agents[0].Status != "failed" {
-		t.Error("new subscriber got no current snapshot")
+}
+
+func TestGuest(t *testing.T) {
+	f, dir := newFake(1), t.TempDir()
+	f.away = map[string][]map[string]any{"/dags": {{"threadId": "far", "title": "Far", "status": "running", "waitingForInput": true}, {"threadId": "other"}}}
+	plan := state.EmptyPlan()
+	plan.Guests["far"], plan.Worktrees["far"] = "/dags", "/w/bad"
+	store := func() {
+		if err := state.WriteJSON(filepath.Join(dir, "plan.json"), plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store()
+	w := f.watcher(t, dir)
+	f.tick(w)
+	a := w.Current().Agents
+	if len(a) != 2 || a[1].ID != "far" || !a[1].Guest || a[0].Guest || !a[1].Busy() || !a[1].NeedsYou || a[1].Worktree.Path != "/w/bad" {
+		t.Fatalf("%+v", a)
+	}
+	plan.Worktrees["far"] = "/w/removed"
+	store()
+	f.tick(w)
+	for _, a := range w.Current().Agents {
+		if a.ID == "far" {
+			t.Errorf("still here without its worktree: %+v", a)
+		}
+	}
+}
+
+func TestLinkedTopic(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	f, dir := newFake(1), t.TempDir()
+	f.rows[0]["status"] = "completed"
+	f.rows = append(f.rows, map[string]any{"threadId": "me", "status": "idle", "updatedAt": "1"})
+	far, err := state.Dir("o", "dags")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(r *state.Run) { r.State, r.PR = "open", "https://github.com/o/dags/pull/1" }
+	plan := state.EmptyPlan()
+	plan.Topics = []state.Topic{{ID: "report", Title: "Report", Members: []string{"0"}, After: "o/dags:table"}}
+	if err := errors.Join(state.EditRun(far, "table", run), state.WriteJSON(filepath.Join(dir, "plan.json"), plan)); err != nil {
+		t.Fatal(err)
+	}
+	w := f.watcher(t, dir)
+	w.cfg.Thread = "me"
+	pass := func(d time.Duration, state string, asked int) {
+		t.Helper()
+		f.now = f.now.Add(d)
+		w.Tick(ctx)
+		if l := w.Current().Linked["o/dags:table"]; l.State != state || f.asked != asked {
+			t.Fatalf("%+v, asked %d", l, f.asked)
+		}
+	}
+	pass(0, "open", 1)
+	f.merged = true
+	pass(time.Minute, "open", 1) // GitHub is not asked all the time
+	pass(askEvery, "merged", 2)
+	pass(gather, "merged", 2) // nor again once it is known
+	if len(f.sent) != 1 || !strings.Contains(f.sent[0], "1 topic(s) of another repo that landed") {
+		t.Errorf("sent %v", f.sent)
 	}
 }

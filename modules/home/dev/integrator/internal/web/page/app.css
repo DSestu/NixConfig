@@ -41,7 +41,7 @@ main { transition: filter .5s; }
 body[data-lost] main { filter: saturate(.25) opacity(.75); }
 
 body { position: relative; }
-body > header { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 6px 22px; min-height: 172px; padding: 12px 24px 14px; }
+.bar { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 6px 22px; min-height: 172px; padding: 12px 24px 14px; }
 #dock { width: 150px; height: 150px; }
 #now { font-size: clamp(28px, 2.3cqi, 44px); font-weight: 560; line-height: 1.15; letter-spacing: -.02em; text-wrap: balance; }
 #now b { font-weight: 720; }
@@ -52,11 +52,20 @@ body > header { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto;
 #then b { font-weight: 660; }
 #then svg { flex: none; width: 1em; height: 1em; color: var(--soft); }
 #then svg, .ask > svg { fill: none; stroke: currentColor; stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; }
-body > header > p { align-self: start; padding-top: 8px; color: var(--soft); }
+.bar > p { align-self: start; padding-top: 8px; color: var(--soft); }
 #live::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 6px 1px 6px; border-radius: 50%; background: var(--h4); }
 body[data-lost] #live::before, #live[data-old]::before { background: none; box-shadow: inset 0 0 0 2px var(--soft); }
 .notice { margin: 0 24px 12px; padding: 10px 14px; border-radius: 9px; background: color-mix(in oklab, var(--clash) 24%, var(--ground)); max-width: 80ch; }
 .notice.minor { background: var(--channel); color: var(--soft); }
+
+/* Several repos: the bar belongs to the open one, below the map of all of them. */
+.bar.small { grid-template-columns: 104px minmax(0, 1fr) auto; min-height: 124px; }
+.bar.small #dock { width: 104px; height: 104px; }
+.bar.small #now { font-size: clamp(19px, 1.45cqi, 26px); }
+.bar.small #now { font-weight: 480; }
+.bar.small #repo { display: none; }
+#which { font-size: clamp(24px, 2cqi, 36px); font-weight: 700; line-height: 1.2; }
+#open { min-width: 0; }
 
 /* Buttons */
 .do { display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border-radius: 6px; border: 1.5px solid currentColor; background: none; font-weight: 620; text-decoration: none; text-align: left; transition: background .12s, transform .12s; }
@@ -89,6 +98,22 @@ option { color: CanvasText; background: Canvas; }
 .tag:hover { background: color-mix(in oklab, var(--hue) 46%, var(--ground)); }
 .tag.you, .tag.you:hover { background: var(--you); color: var(--on-you); }
 .tag[aria-current=true] { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--ink); }
+
+/* One lane per repo. All share the time axis. */
+#map.many { margin-bottom: 14px; }
+.many .target { font-size: 13.5px; font-weight: 560; color: var(--soft); }
+.many .lead { padding: 0 4px; border-radius: 4px; background: color-mix(in oklab, var(--ink) 5%, var(--ground)); font-weight: 620; font-size: 13px; color: var(--ink); }
+.lane { position: absolute; left: 12px; display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 0 8px; padding: 6px 10px 6px 62px; border: 0; border-radius: 10px; background: none; text-align: left; overflow: hidden; }
+.lane:hover { background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.lane:focus-visible { outline-offset: -2px; }
+.lane b { font-size: 18px; font-weight: 680; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane i { justify-self: start; align-self: center; min-width: 21px; padding: 0 6px; border-radius: 11px; background: var(--you); color: var(--on-you); font: 680 13.5px/21px "Mona Sans", system-ui, sans-serif; text-align: center; }
+.lane .says { grid-column: 1 / -1; font-size: 14px; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.lane .says b { font-size: inherit; font-weight: 640; white-space: normal; }
+.lane .says span { color: var(--soft); }
+.tag.more { background: none; color: var(--soft); padding-left: 10px; }
+.from { font-weight: 620; }
+.who.mini { width: 48px; height: 48px; }
 
 /* Columns: one topic each. The rows are shared, so main and now run through all of them. */
 #cols { display: grid; grid-template-rows: repeat(5, auto) 1fr; column-gap: 10px; padding: 14px 24px 8px; overflow-x: auto; scrollbar-width: thin; }
@@ -284,16 +309,22 @@ body { overflow-x: clip; } /* Weaver may reach past the edge */
 @keyframes look { 0%, 100% { transform: translate(0, -3px); } 25% { transform: translate(4px, 0); } 50% { transform: translate(0, 3px); } 75% { transform: translate(-4px, 0); } }
 
 /* A page that knows nothing new must not look alive. */
-body[data-frozen] :is(.ask, .ask > svg, .choice, .strand, .moving, .who *) { animation: none !important; }
+[data-frozen] :is(.ask, .ask > svg, .choice, .strand, .moving, .who *) { animation: none !important; }
 .wash { position: absolute; z-index: 2; height: 12px; pointer-events: none; }
 .flight { position: fixed; z-index: 8; pointer-events: none; overflow: hidden; }
 ::view-transition-group(*) { animation-duration: .32s; animation-timing-function: var(--out); }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 
 @container (max-width: 900px) {
-  body > header { grid-template-columns: 96px minmax(0, 1fr); gap: 4px 14px; min-height: 0; padding: 12px 16px 14px; }
-  body > header > p { grid-column: 1 / -1; grid-row: 1; padding: 0; }
+  .bar { grid-template-columns: 96px minmax(0, 1fr); gap: 4px 14px; min-height: 0; padding: 12px 16px 14px; }
+  .bar > p { grid-column: 1 / -1; grid-row: 1; padding: 0; }
   #dock { width: 96px; height: 96px; }
+  .lane b { font-size: 16px; }
+  .bar.small { grid-template-columns: 72px minmax(0, 1fr) auto; min-height: 0; }
+  .bar.small > p { grid-area: 1 / 3; }
+  .bar.small #glance { grid-area: 1 / 2; }
+  .bar.small #dock { grid-area: 1 / 1; }
+  .bar.small #dock { width: 72px; height: 72px; }
   #now { font-size: 23px; }
   #then { font-size: 16.5px; gap: 4px 24px; }
   .ask { grid-template-columns: 40px minmax(0, 1fr) auto; }
@@ -304,11 +335,18 @@ body[data-frozen] :is(.ask, .ask > svg, .choice, .strand, .moving, .who *) { ani
   .notice { margin-inline: 10px; }
   .fold { margin-inline: 16px; }
   .wide { grid-template-columns: minmax(0, 1fr); }
-  .tag:not(.you) span { display: none; }
+  .tag:not(.you, .waits) span { display: none; }
+  .tag.waits { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; height: 36px; margin-top: -4px; line-height: 1.2; }
+  .tag.waits span { display: block; font-size: 13px; }
+  .tag.waits b { max-width: 100%; }
 }
 @container (max-width: 520px) {
+  .lane { left: 4px; padding-block: 4px; }
+  .lane b { font-size: 18px; }
+  .lane .says { padding-right: 44px; }
+  .lane .says { -webkit-line-clamp: 1; }
   #cols { column-gap: 5px; padding-inline: 8px; }
-  .tag span { display: none; }
+  .tag:not(.waits) span { display: none; }
   .wide > .head h2 { font-size: 22px; }
   #loading { grid-template-columns: 1fr 32px 32px 32px; gap: 5px; padding-inline: 8px; }
 }

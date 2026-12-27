@@ -420,3 +420,60 @@ func TestPolicyNamesNoPath(t *testing.T) {
 		t.Errorf("policy:\n%s", text)
 	}
 }
+
+// A topic that waits for another repo is merged and tested, but no PR of it is opened.
+func TestLandLinked(t *testing.T) {
+	f := setup(t, "DSestu/r", "a")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(f.tmp, "xdg"))
+	far, err := state.Dir("o", "dags")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := f.topic("one", "a")
+	one.After = "o/dags:table"
+	f.Plan.Topics = []state.Topic{one}
+	f.commit("a", "new", "x")
+	f.merge("one")
+	f.test("one", "true")
+	land := func(want string) {
+		t.Helper()
+		_, err := f.fresh().Land(ctx, "one", "t")
+		refused(t, err, want)
+		if b, _ := os.ReadFile(filepath.Join(f.tmp, "calls")); strings.Contains(string(b), "create") {
+			t.Fatal("opened a PR that somebody could merge")
+		}
+	}
+	table := func(state_, pr string) {
+		t.Helper()
+		if err := state.EditRun(far, "table", func(r *state.Run) { r.State, r.PR = state_, pr }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	land("is gone")
+	table("open", "https://github.com/o/elsewhere/pull/1")
+	land("is not a PR of o/dags")
+	table("open", "https://github.com/o/dags/pull/1")
+	land("can't tell") // the fake forge has no PR yet
+	f.write("where", "o/dags")
+	f.write("base", "main")
+	f.write("pr", "OPEN")
+	land("must land first")
+	f.write("pr", "MERGED")
+	for _, c := range []struct {
+		base, target string
+		want         bool
+	}{{"main", "main", true}, {"main", "", true}, {"integration/other", "main", false}, {"integration/other", "", false}} {
+		f.write("base", c.base)
+		if merged, err := PRMerged(ctx, state.Linked{Repo: "o/dags", PR: "https://github.com/o/dags/pull/1", Target: c.target}); err != nil || merged != c.want {
+			t.Errorf("%+v: %v %v", c, merged, err)
+		}
+	}
+	// From here on it lands like any other. The fake forge only knows one PR, so start anew.
+	table("merged", "")
+	for _, name := range []string{"pr", "where", "base"} {
+		os.Remove(filepath.Join(f.tmp, name))
+	}
+	if res, err := f.fresh().Land(ctx, "one", "t"); err != nil || res.State != "merged" {
+		t.Errorf("%+v %v", res, err)
+	}
+}

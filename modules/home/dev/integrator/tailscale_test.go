@@ -7,7 +7,7 @@ import (
 )
 
 func TestGuardTailnet(t *testing.T) {
-	h := guard(4780, tailnet{host: "box.tail.test:4780", login: "me@example.test"}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	h := guard(4780, func() tailnet { return tailnet{host: "box.tail.test:4780", login: "me@example.test"} }, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	for _, c := range []struct {
 		host, login string
 		want        int

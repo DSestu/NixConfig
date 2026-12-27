@@ -24,8 +24,9 @@ type tailnet struct{ host, login, url string }
 // requests come through `tailscale serve`, which sets Tailscale-User-Login itself and drops
 // a value sent by the visitor (https://tailscale.com/kb/1312/serve#identity-headers).
 // Visitors from Funnel and tagged devices have none, so they are refused as well.
-func guard(port int, net tailnet, h http.Handler) http.Handler {
+func guard(port int, shared func() tailnet, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		net := shared()
 		switch {
 		case req.Host == fmt.Sprintf("127.0.0.1:%d", port), req.Host == fmt.Sprintf("localhost:%d", port):
 			// The visitor writes the Host header, so a remote one can claim to be local.

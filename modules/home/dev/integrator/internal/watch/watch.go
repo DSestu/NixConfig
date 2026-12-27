@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,7 +26,8 @@ const (
 	detailEvery  = time.Minute // a running thread changes all the time
 	scanEvery    = 30 * time.Second
 	parallel     = 4
-	messages     = 10 // enough to reach the latest assistant message
+	askEvery     = 5 * time.Minute // for GitHub, about a PR in another repo
+	messages     = 10              // enough to reach the latest assistant message
 )
 
 // Config is what the watcher reads from and writes to.
@@ -39,6 +41,9 @@ type Config struct {
 	Predict   func(ctx context.Context, w []git.Worktree) ([]git.Overlap, error)
 	Tip       func(ctx context.Context, branch string) string
 	Ancestor  func(ctx context.Context, a, b string) (bool, error)
+	Merged    func(ctx context.Context, l state.Linked) (bool, error) // asks GitHub about its PR
+	Viewed    func() bool                                             // somebody looks at the page
+	Repos     func() int                                              // how many are watched, this one included
 	Now       func() time.Time
 }
 
@@ -62,13 +67,14 @@ type Watcher struct {
 	t3Error   string
 	seeded    bool
 	published []byte
-	contained map[string]bool // answers of Ancestor, which never change
+	contained map[string]bool      // answers of Ancestor, which never change
+	merged    map[string]bool      // PRs of other repos known to be merged
+	asked     map[string]time.Time // when the others were last looked at
 	waker     waker
 
 	mu      sync.Mutex
 	current state.Snapshot
-	subs    map[chan state.Snapshot]bool
-	kick    chan struct{} // wakes Run when the first viewer arrives
+	kick    chan struct{} // wakes Run
 }
 
 // New loads the stored history and returns a watcher with an empty snapshot.
@@ -77,14 +83,11 @@ func New(cfg Config) (*Watcher, error) {
 	if err != nil {
 		return nil, err
 	}
+	current := state.NewSnapshot(cfg.Repo, cfg.Root, git.BranchName(cfg.DefaultRef))
+	current.History = history
 	return &Watcher{
-		cfg: cfg, details: map[string]cached{}, contained: map[string]bool{}, scans: map[string]git.Worktree{},
-		subs: map[chan state.Snapshot]bool{}, kick: make(chan struct{}, 1),
-		current: state.Snapshot{
-			Repo: cfg.Repo, Root: cfg.Root, DefaultBranch: git.BranchName(cfg.DefaultRef),
-			Agents: []state.Agent{}, History: history, Overlaps: []git.Overlap{}, Plan: state.EmptyPlan(),
-			Runs: map[string]state.Run{}, Links: map[string]state.Link{}, Glance: state.Glance{Also: []state.Doing{}, Blocked: []state.Block{}, Ready: []string{}},
-		},
+		cfg: cfg, details: map[string]cached{}, contained: map[string]bool{}, merged: map[string]bool{}, asked: map[string]time.Time{}, scans: map[string]git.Worktree{},
+		kick: make(chan struct{}, 1), current: current,
 	}, nil
 }
 
@@ -92,23 +95,28 @@ func New(cfg Config) (*Watcher, error) {
 func (w *Watcher) Run(ctx context.Context) {
 	for {
 		w.Tick(ctx)
-		wait := idleInterval
-		if w.watched() {
-			wait = Interval
-		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-w.kick:
-		case <-time.After(wait):
+		case <-time.After(w.interval()):
 		}
 	}
 }
 
-func (w *Watcher) watched() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return len(w.subs) > 0
+// interval is short while somebody looks and there is something to see. Every look at T3 costs
+// half a second of CPU, so with more repos each looks less often, and quiet ones rarely.
+func (w *Watcher) interval() time.Duration {
+	if !w.cfg.Viewed() {
+		return idleInterval
+	}
+	repos := w.cfg.Repos()
+	if repos < 2 || slices.ContainsFunc(w.Current().Agents, func(a state.Agent) bool {
+		return !a.Settled && (a.Busy() || a.NeedsYou || a.Asks != "")
+	}) {
+		return min(max(Interval, time.Duration(repos)*3*time.Second), 14*time.Second)
+	}
+	return idleInterval
 }
 
 // Tick refreshes once. It must not be called concurrently.
@@ -119,22 +127,6 @@ func (w *Watcher) Tick(ctx context.Context) {
 	if ctx.Err() == nil {
 		w.publish(ctx)
 	}
-}
-
-// Clicked shows what the user just decided at once, because a full refresh can take
-// many seconds, and then starts one.
-func (w *Watcher) Clicked() {
-	w.mu.Lock()
-	c, err := state.ReadControls(w.cfg.StateDir)
-	if err != nil {
-		log.Print(err)
-	} else if !w.current.GeneratedAt.IsZero() {
-		next := w.current
-		next.Controls = c
-		w.send(next)
-	}
-	w.mu.Unlock()
-	w.Kick()
 }
 
 // Kick makes Run refresh now.
@@ -164,10 +156,11 @@ func (w *Watcher) readThreads(ctx context.Context) {
 		w.t3Error = err.Error()
 		return
 	}
+	threads = append(threads, w.guests(ctx, threads)...)
 	now := w.cfg.Now()
 	w.threads, w.t3Error, w.seenAt = threads, "", &now
 
-	watched, orphans, lookups := w.watched(), w.orphans(), 0
+	watched, orphans, lookups := w.cfg.Viewed(), w.orphans(), 0
 	var stale []t3.Thread
 	listed := map[string]bool{}
 	for _, t := range threads {
@@ -216,6 +209,35 @@ func (w *Watcher) readThreads(ctx context.Context) {
 		}
 		w.details[t.ThreadID] = cached{t, now, d, last}
 	})
+}
+
+// guests returns the threads of other projects that work in this repo.
+func (w *Watcher) guests(ctx context.Context, own []t3.Thread) []t3.Thread {
+	plan, err := state.ReadPlan(filepath.Join(w.cfg.StateDir, "plan.json"))
+	if err != nil {
+		return nil // publish reports it
+	}
+	var out []t3.Thread
+	lists := map[string][]t3.Thread{}
+	for id, home := range plan.Guests {
+		is := func(t t3.Thread) bool { return t.ThreadID == id }
+		if slices.ContainsFunc(own, is) {
+			continue
+		}
+		list, ok := lists[home]
+		if !ok {
+			if list, err = w.cfg.T3.List(ctx, home); err != nil {
+				log.Printf("guests from %s: %v", home, err)
+				list = w.threads
+			}
+			lists[home] = list
+		}
+		if i := slices.IndexFunc(list, is); i >= 0 {
+			out = append(out, list[i])
+		}
+	}
+	slices.SortFunc(out, func(a, b t3.Thread) int { return strings.Compare(a.ThreadID, b.ThreadID) })
+	return out
 }
 
 // orphans reports whether a linked worktree has no known thread.
@@ -369,6 +391,32 @@ func (w *Watcher) readRuns(ctx context.Context, next *state.Snapshot) {
 	}
 }
 
+// readLinked looks at the topics of other repos that topics here wait for. A person may have
+// merged such a PR, and its own integrator need not run, so GitHub has the last word.
+func (w *Watcher) readLinked(ctx context.Context, next *state.Snapshot) {
+	next.Linked = map[string]state.Linked{}
+	for _, t := range next.Plan.Topics {
+		if !state.Remote(t.After) || next.Runs[t.ID].State == "merged" {
+			continue
+		}
+		l, err := state.ReadLinked(t.After)
+		if err != nil {
+			log.Print(err)
+			continue // not known to have landed
+		}
+		if l.State == "open" && !w.merged[l.PR] && w.cfg.Now().Sub(w.asked[l.PR]) >= askEvery {
+			w.asked[l.PR] = w.cfg.Now()
+			if w.merged[l.PR], err = w.cfg.Merged(ctx, l); err != nil {
+				log.Printf("%s: %v", t.After, err)
+			}
+		}
+		if l.State == "open" && w.merged[l.PR] {
+			l.State = "merged"
+		}
+		next.Linked[t.After] = l
+	}
+}
+
 func (w *Watcher) contains(ctx context.Context, whole, part string) bool {
 	key := part + " " + whole
 	if v, ok := w.contained[key]; ok {
@@ -397,10 +445,17 @@ func (w *Watcher) publish(ctx context.Context) {
 	}
 	next.Agents = state.Join(w.joinInput(), w.worktrees, next.Plan.Worktrees)
 	for i := range next.Agents {
-		next.Agents[i].Integrator = w.cfg.Thread != "" && next.Agents[i].ThreadID == w.cfg.Thread
+		a := &next.Agents[i]
+		a.Integrator = w.cfg.Thread != "" && a.ThreadID == w.cfg.Thread
+		a.Guest = a.ThreadID != "" && next.Plan.Guests[a.ThreadID] != ""
 	}
+	// A guest whose worktree is gone has left.
+	next.Agents = slices.DeleteFunc(next.Agents, func(a state.Agent) bool {
+		return a.Guest && (a.Worktree == nil || a.Worktree.Path != next.Plan.Worktrees[a.ThreadID])
+	})
 	w.predict(ctx, &next)
 	w.readRuns(ctx, &next)
+	w.readLinked(ctx, &next)
 	if ctx.Err() != nil {
 		return
 	}
@@ -444,24 +499,7 @@ func (w *Watcher) publish(ctx context.Context) {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	// A click since readRuns must not disappear from the page again.
-	if c, err := state.ReadControls(w.cfg.StateDir); err == nil {
-		next.Controls = c
-	}
-	w.send(next)
-}
-
-// send makes next the current snapshot. The caller holds w.mu.
-func (w *Watcher) send(next state.Snapshot) {
 	w.current = next
-	for ch := range w.subs {
-		// Latest value wins: drop what the subscriber has not read.
-		select {
-		case <-ch:
-		default:
-		}
-		ch <- next
-	}
 }
 
 // Current returns the last published snapshot. Do not modify it.
@@ -469,24 +507,4 @@ func (w *Watcher) Current() state.Snapshot {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.current
-}
-
-// Subscribe delivers the current snapshot, if any, then each new one.
-// The channel is never closed; call cancel when done.
-func (w *Watcher) Subscribe() (<-chan state.Snapshot, func()) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	ch := make(chan state.Snapshot, 1)
-	if !w.current.GeneratedAt.IsZero() {
-		ch <- w.current
-	}
-	w.subs[ch] = true
-	if len(w.subs) == 1 {
-		w.Kick()
-	}
-	return ch, func() {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		delete(w.subs, ch)
-	}
 }
