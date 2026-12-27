@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -82,7 +83,7 @@ func New(cfg Config) (*Watcher, error) {
 		current: state.Snapshot{
 			Repo: cfg.Repo, Root: cfg.Root, DefaultBranch: git.BranchName(cfg.DefaultRef),
 			Agents: []state.Agent{}, History: history, Overlaps: []git.Overlap{}, Plan: state.EmptyPlan(),
-			Runs: map[string]state.Run{}, Links: map[string]state.Link{},
+			Runs: map[string]state.Run{}, Links: map[string]state.Link{}, Glance: state.Glance{Blocked: []state.Block{}},
 		},
 	}, nil
 }
@@ -179,7 +180,9 @@ func (w *Watcher) readThreads(ctx context.Context) {
 				lookups++
 				stale = append(stale, t)
 			}
+		// A short turn can end between two looks: only the time tells.
 		case !ok, c.listed.Status != t.Status, c.listed.WaitingForInput != t.WaitingForInput,
+			c.listed.UpdatedAt != t.UpdatedAt && !(state.Agent{Status: t.Status}).Busy(),
 			watched && c.listed.UpdatedAt != t.UpdatedAt && now.Sub(c.shownAt) >= detailEvery:
 			stale = append(stale, t)
 		}
@@ -402,6 +405,11 @@ func (w *Watcher) publish(ctx context.Context) {
 		return
 	}
 	defer func() { w.wake(ctx, w.Current()) }()
+	doing, err := state.ReadDoing(w.cfg.StateDir)
+	if err != nil {
+		log.Print(err)
+	}
+	next.Glance = state.Look(next, doing, maps.Clone(w.waker.news))
 
 	same, err := json.Marshal(next)
 	if err != nil {

@@ -21,8 +21,12 @@ func TestWake(t *testing.T) {
 		f.now = f.now.Add(d)
 		w.Tick(ctx)
 	}
+	f.text = "Shall I?" // its own closing question must not keep it asleep
 	pass(0)
 	pass(time.Hour)
+	if a := w.Current().Agents[1]; a.Asks == "" || a.NeedsYou {
+		t.Fatalf("question not seen: %+v", a)
+	}
 	if len(f.sent) != 0 {
 		t.Fatalf("woken for what was there at the start: %v", f.sent)
 	}

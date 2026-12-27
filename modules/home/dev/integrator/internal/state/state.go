@@ -41,6 +41,7 @@ type Snapshot struct {
 	Runs     map[string]Run  `json:"runs"`  // by topic id
 	Links    map[string]Link `json:"links"` // by topic id
 	Settings Settings        `json:"settings"`
+	Glance   Glance          `json:"glance"`
 }
 
 // Link says, from Git, which members are in the integration branch and which have taken it in.
@@ -60,6 +61,7 @@ type Agent struct {
 	Model          string        `json:"model"`
 	NeedsYou       bool          `json:"needsYou"`
 	NeedsReason    string        `json:"needsReason"`
+	Asks           string        `json:"asks"` // what it wants from the user, also when T3 does not see it as waiting
 	Settled        bool          `json:"settled"`
 	Activity       string        `json:"activity"`
 	LastMessage    string        `json:"lastMessage"`
@@ -83,6 +85,16 @@ func (a Agent) Open() bool {
 	w := a.Worktree
 	return a.NeedsYou || a.Busy() || w != nil && !a.SharedCheckout && (len(w.Files) > 0 || w.Ahead > 0 || w.Error != "")
 }
+
+// own is the worktree that belongs to this agent alone, or nil.
+func own(a Agent) *git.Worktree {
+	if a.SharedCheckout {
+		return nil
+	}
+	return a.Worktree
+}
+
+func uncommitted(f git.File) bool { return f.Uncommitted }
 
 // Event is one line of the history.
 type Event struct {
@@ -131,6 +143,12 @@ func Join(threads []Thread, worktrees []git.Worktree, claims map[string]string) 
 				a.NeedsReason = "failed"
 			}
 			a.NeedsYou = a.NeedsReason != ""
+			// NeedsYou stays what T3 knows for sure: it also stops messages to the thread.
+			if waits := a.NeedsReason == "input" || a.NeedsReason == "request"; waits || t.Status == "completed" || t.Status == "idle" {
+				if a.Asks = asks(t.LastMessage); a.Asks == "" && waits {
+					a.Asks = lastPart(t.LastMessage)
+				}
+			}
 		}
 		// Without Show the checkout is unknown, so none is claimed.
 		if t.Shown && len(worktrees) > 0 {
@@ -248,6 +266,8 @@ func Diff(prev, next Snapshot) []Event {
 			add("needs_you", a.ID, a.Title, map[string]string{
 				"input": "Waiting for your answer", "request": "Waiting for your approval", "failed": "The run failed",
 			}[a.NeedsReason])
+		} else if a.Asks != "" && !a.NeedsYou && o.Asks == "" {
+			add("needs_you", a.ID, a.Title, "Asked you something")
 		}
 	}
 	for _, a := range prev.Agents {

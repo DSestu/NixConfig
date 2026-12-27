@@ -26,6 +26,7 @@ type fixture struct {
 const gh = `#!/usr/bin/env bash
 set -e
 echo "$@" >> "$FAKE/calls"
+[ ! -f "$FAKE/state/repo/doing.json" ] || grep -oE '"step": ?"[a-z]*"' "$FAKE/state/repo/doing.json" | cut -d'"' -f4 >> "$FAKE/steps" || true
 case "$1 $2" in
 "pr view")
   [ -f "$FAKE/pr" ] || { echo "no pull requests found" >&2; exit 1; }
@@ -267,13 +268,16 @@ func TestTestOncePerCode(t *testing.T) {
 	f.commit("b", "bad", "x")
 	f.merge("one")
 
-	line := `cp "` + filepath.Join(f.Dir, "runs.json") + `" "$FAKE/during"; echo ran >> "$FAKE/ran"; ! test -e bad`
+	line := `cp "` + filepath.Join(f.Dir, "runs.json") + `" "$FAKE/during"; cat "` + filepath.Join(f.Dir, "doing.json") + `" >> "$FAKE/during"; echo ran >> "$FAKE/ran"; ! test -e bad`
 	res, cached := f.test("one", line)
 	if res.OK || cached {
 		t.Fatalf("%+v %v", res, cached)
 	}
 	if b, _ := os.ReadFile(filepath.Join(f.tmp, "during")); !strings.Contains(string(b), `"testing":"2`) || f.fresh().Runs["one"].Testing != nil {
 		t.Errorf("the page cannot see that tests run, or sees it for ever: %s", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(f.tmp, "during")); !strings.Contains(string(b), `"command":"test","topic":"one","step":""`) {
+		t.Errorf("no record of the running command: %s", b)
 	}
 	if _, cached = f.test("one", line); !cached {
 		t.Error("ran twice on the same code")
@@ -305,6 +309,9 @@ func TestTestOncePerCode(t *testing.T) {
 		}
 		_, _, err := f.fresh().Test(ctx, "one", false)
 		refused(t, err, want)
+		if d, err := state.ReadDoing(f.Dir); err != nil || len(d) != 0 {
+			t.Errorf("still running after an error: %v %v", d, err)
+		}
 		os.Remove(filepath.Join(f.Runs["one"].Path, "new"))
 	}
 }
@@ -360,6 +367,10 @@ func TestLand(t *testing.T) {
 	res, err := f.fresh().Land(ctx, "one", "")
 	if err != nil || res.State != "merged" || !slices.Contains(res.Remove, "work/a") {
 		t.Fatalf("%v %+v", err, res)
+	}
+	steps, _ := os.ReadFile(filepath.Join(f.tmp, "steps"))
+	if got := slices.Compact(strings.Fields(string(steps))); !strings.HasSuffix(strings.Join(got, " "), "push checks merge") {
+		t.Errorf("steps %v", got)
 	}
 	if r := f.fresh().Runs["one"]; r.State != "merged" || r.Squash == "" || r.Tip == "" || r.Title == "" || r.LandedAt == nil {
 		t.Errorf("%+v", r)

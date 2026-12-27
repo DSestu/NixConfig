@@ -129,6 +129,8 @@ func (e *Env) Land(ctx context.Context, id, title string) (Landed, error) {
 		}
 		base = first.Branch // a stacked PR
 	}
+	step, done := e.doing("land", id, "push")
+	defer done()
 	if _, err := git(ctx, r.Path, "push", "--quiet", "origin", tip+":refs/heads/"+r.Branch); err != nil {
 		return Landed{}, err
 	}
@@ -160,6 +162,7 @@ func (e *Env) Land(ctx context.Context, id, title string) (Landed, error) {
 		return Landed{PR: p.URL, State: "open", Next: "Not your own repo: a person merges this PR.", Remove: []string{}, Kept: []string{}}, nil
 	}
 
+	step("checks")
 	if err := waitChecks(ctx, r.Path, p.URL); err != nil {
 		return Landed{PR: p.URL, State: "open"}, err
 	}
@@ -167,6 +170,7 @@ func (e *Env) Land(ctx context.Context, id, title string) (Landed, error) {
 	if c, err := state.ReadControls(e.Dir); err != nil || c.Holds[id] {
 		return Landed{PR: p.URL, State: "open"}, errors.Join(err, errors.New("not merged: the topic is on hold"))
 	}
+	step("merge")
 	if _, err := run(ctx, r.Path, "gh", "pr", "merge", p.URL, "--squash", "--match-head-commit", tip); err != nil {
 		return Landed{PR: p.URL, State: "open"}, err
 	}

@@ -190,6 +190,32 @@ func EditRun(dir, topic string, change func(*Run)) error {
 	})
 }
 
+// Doing is a command that is running now.
+type Doing struct {
+	Command string    `json:"command"` // merge, sync, test, blame or land
+	Topic   string    `json:"topic"`
+	Step    string    `json:"step"` // "queue" while it waits for its turn; for land push, checks or merge
+	At      time.Time `json:"at"`
+}
+
+// ReadDoing returns the running commands by process id, without those of processes that are gone.
+func ReadDoing(dir string) (map[int]Doing, error) {
+	m := map[int]Doing{}
+	err := readJSON(filepath.Join(dir, "doing.json"), &m)
+	for pid := range m {
+		// shortcut: a killed command stays while another process has its id, store the start time if that happens.
+		if syscall.Kill(pid, 0) != nil {
+			delete(m, pid)
+		}
+	}
+	return m, err
+}
+
+// EditDoing changes the running commands under a lock.
+func EditDoing(dir string, change func(map[int]Doing)) error {
+	return edit(dir, "doing.json", ReadDoing, func(m *map[int]Doing) error { change(*m); return nil })
+}
+
 // EditSettings changes the settings under a lock.
 func EditSettings(dir string, change func(*Settings) error) error {
 	return edit(dir, "settings.json", ReadSettings, change)

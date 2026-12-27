@@ -64,11 +64,14 @@ func (e *Env) Test(ctx context.Context, id string, again bool) (res state.Test, 
 	if set.Test == "" {
 		return res, false, errors.New("no test command yet: confirm one with the user, then run integrator settings")
 	}
+	step, done := e.doing("test", id, "queue")
+	defer done()
 	unlock, err := state.LockWait(ctx, filepath.Join(filepath.Dir(e.Dir), "heavy.lock"))
 	if err != nil {
 		return res, false, err
 	}
 	defer unlock()
+	step("")
 	tree, err := git(ctx, r.Path, "rev-parse", "HEAD^{tree}")
 	if err != nil {
 		return res, false, err
@@ -164,11 +167,14 @@ func (e *Env) Blame(ctx context.Context, id, line string) (Blame, error) {
 	if err != nil {
 		return Blame{}, err
 	}
+	step, done := e.doing("blame", id, "queue")
+	defer done()
 	unlock, err := state.LockWait(ctx, filepath.Join(filepath.Dir(e.Dir), "heavy.lock"))
 	if err != nil {
 		return Blame{}, err
 	}
 	defer unlock()
+	step("")
 	if err := os.MkdirAll(filepath.Join(e.Dir, "logs"), 0o700); err != nil {
 		return Blame{}, err
 	}
