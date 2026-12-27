@@ -241,6 +241,9 @@ func Diff(prev, next Snapshot) []Event {
 		} else if text := progress(o.Status, a.Status); text != "" {
 			add("status", a.ID, a.Title, text)
 		}
+		if known && a.Settled && !o.Settled {
+			add("status", a.ID, a.Title, "Settled")
+		}
 		if a.NeedsYou && a.NeedsReason != o.NeedsReason {
 			add("needs_you", a.ID, a.Title, map[string]string{
 				"input": "Waiting for your answer", "request": "Waiting for your approval", "failed": "The run failed",

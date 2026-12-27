@@ -191,6 +191,8 @@ confirmed once by the user, and stored in the state directory.
   because squash merges cause false conflicts for work still based on it.
 - Topics stacked on a landed topic are updated without force-pushing.
 - Branches and worktrees are listed for cleanup, never deleted unasked.
+- The thread of an agent whose work has landed and that leaves nothing open is
+  settled, never archived. In doubt it stays.
 
 ### Stopping
 
