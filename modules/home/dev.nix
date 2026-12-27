@@ -35,6 +35,7 @@ in {
       sesh # fuzzy tmux session picker (prefix+S; fzf comes from dual/fish.nix)
       (callPackage ./dev/dmux {}) # agent multiplexer over tmux + git worktrees
       (callPackage ./dev/pr-dash {}) # PR dashboard TUI for `ws` (spec: dev/pr-dash/SPEC.md)
+      (callPackage ./dev/integrator {}) # live page over parallel agents (spec: docs/spec-integrator.md)
     ];
 
   # sesh binds prefix+S to an fzf picker over tmux sessions, zoxide dirs and

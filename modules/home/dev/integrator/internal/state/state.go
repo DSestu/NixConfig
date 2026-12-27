@@ -1,0 +1,341 @@
+// Package state joins threads and worktrees into a snapshot and stores it.
+package state
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/DSestu/NixConfig/integrator/internal/git"
+	"github.com/DSestu/NixConfig/integrator/internal/t3"
+)
+
+// MaxHistory is how many events a snapshot carries.
+const MaxHistory = 100
+
+// Snapshot is what the page shows. Arrays are never null.
+type Snapshot struct {
+	Repo          string     `json:"repo"`
+	Root          string     `json:"root"`
+	DefaultBranch string     `json:"defaultBranch"`
+	GeneratedAt   time.Time  `json:"generatedAt"`
+	T3SeenAt      *time.Time `json:"t3SeenAt"` // null until T3 answered once
+	T3Error       string     `json:"t3Error"`
+	Agents        []Agent    `json:"agents"`
+	History       []Event    `json:"history"` // newest first
+}
+
+// Agent is one thread, or one worktree without a thread.
+type Agent struct {
+	ID             string        `json:"id"`
+	ThreadID       string        `json:"threadId"`
+	Title          string        `json:"title"`
+	Link           string        `json:"link"`
+	Status         string        `json:"status"`
+	Provider       string        `json:"provider"`
+	Model          string        `json:"model"`
+	NeedsYou       bool          `json:"needsYou"`
+	NeedsReason    string        `json:"needsReason"`
+	Settled        bool          `json:"settled"`
+	Activity       string        `json:"activity"`
+	LastMessage    string        `json:"lastMessage"`
+	UpdatedAt      string        `json:"updatedAt"`
+	Worktree       *git.Worktree `json:"worktree"`
+	SharedCheckout bool          `json:"sharedCheckout"`
+}
+
+// Event is one line of the history.
+type Event struct {
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind"`
+	AgentID string    `json:"agentId"`
+	Title   string    `json:"title"`
+	Text    string    `json:"text"`
+}
+
+// Thread is a listed thread with what Show said about it, if it was ever shown.
+type Thread struct {
+	t3.Thread
+	Shown       bool
+	Detail      t3.Detail // WorktreePath must be spelled as git spells it
+	LastMessage string
+}
+
+// Join builds the agents. worktrees[0] is the main checkout.
+func Join(threads []Thread, worktrees []git.Worktree) []Agent {
+	byPath := map[string]*git.Worktree{}
+	for i := range worktrees {
+		byPath[worktrees[i].Path] = &worktrees[i]
+	}
+	used := map[string]bool{}
+	agents := []Agent{}
+	for _, t := range threads {
+		a := Agent{
+			ID: t.ThreadID, ThreadID: t.ThreadID, Title: t.Title, Link: t.Link,
+			Status: t.Status, Provider: t.ProviderInstanceID, Model: t.Model,
+			Settled: t.Settled, UpdatedAt: t.UpdatedAt,
+			Activity: activity(t.LastMessage), LastMessage: truncate(t.LastMessage, 4000),
+		}
+		if !t.Settled && !t.Detail.Archived {
+			switch {
+			case t.WaitingForInput:
+				a.NeedsReason = "input"
+			case t.Detail.PendingRequestCount > 0:
+				a.NeedsReason = "request"
+			case t.Status == "failed":
+				a.NeedsReason = "failed"
+			}
+			a.NeedsYou = a.NeedsReason != ""
+		}
+		// Without Show the checkout is unknown, so none is claimed.
+		if t.Shown && len(worktrees) > 0 {
+			path := t.Detail.WorktreePath
+			if path == "" {
+				path = worktrees[0].Path
+			}
+			a.SharedCheckout = path == worktrees[0].Path
+			a.Worktree = byPath[path]
+			used[path] = true
+		}
+		agents = append(agents, a)
+	}
+	for i := 1; i < len(worktrees); i++ {
+		if w := &worktrees[i]; !used[w.Path] {
+			agents = append(agents, Agent{ID: "worktree:" + w.Path, Worktree: w})
+		}
+	}
+	return agents
+}
+
+var marker = regexp.MustCompile("^(\\s*(#{1,6}\\s+|>\\s*|[-*+]\\s+(\\[[ xX]\\]\\s+)?|\\d+[.)]\\s+|\\*\\*|__|~~|`+))+")
+
+func activity(msg string) string {
+	for _, line := range strings.Split(msg, "\n") {
+		line = strings.TrimSpace(line)
+		// Code fences and horizontal rules say nothing.
+		if strings.HasPrefix(line, "```") || strings.Trim(line, "-*_ ") == "" {
+			continue
+		}
+		if line = strings.TrimSpace(marker.ReplaceAllString(line, "")); line != "" {
+			return truncate(line, 200)
+		}
+	}
+	return ""
+}
+
+func truncate(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		return string(r[:max])
+	}
+	return s
+}
+
+// Diff lists what changed between two snapshots, oldest first.
+func Diff(prev, next Snapshot) []Event {
+	var events []Event
+	add := func(kind, id, title, text string) {
+		events = append(events, Event{At: next.GeneratedAt, Kind: kind, AgentID: id, Title: title, Text: text})
+	}
+	if prev.T3Error == "" && next.T3Error != "" {
+		add("t3_down", "", "", "T3 Code stopped answering")
+	}
+	if prev.T3Error != "" && next.T3Error == "" {
+		add("t3_up", "", "", "T3 Code is answering again")
+	}
+
+	oldTrees, newTrees := trees(prev), trees(next)
+	for _, a := range next.Agents {
+		if w := a.Worktree; w != nil && w.Path != next.Root && oldTrees[w.Path] == nil && newTrees[w.Path] != nil {
+			add("worktree_added", a.ID, name(a), "Worktree added: "+filepath.Base(w.Path))
+			delete(newTrees, w.Path)
+		}
+	}
+	newTrees = trees(next)
+	for _, a := range prev.Agents {
+		if w := a.Worktree; w != nil && w.Path != next.Root && newTrees[w.Path] == nil && oldTrees[w.Path] != nil {
+			add("worktree_removed", a.ID, name(a), "Worktree removed: "+filepath.Base(w.Path))
+			delete(oldTrees, w.Path)
+		}
+	}
+
+	// Before T3 first answers, every thread would look new.
+	if prev.T3SeenAt == nil {
+		return events
+	}
+	old := map[string]Agent{}
+	for _, a := range prev.Agents {
+		old[a.ID] = a
+	}
+	for _, a := range next.Agents {
+		o, known := old[a.ID]
+		delete(old, a.ID)
+		// Worktree-only agents are covered by the worktree events.
+		if a.ThreadID == "" {
+			continue
+		}
+		if !known {
+			add("agent_added", a.ID, a.Title, "New agent")
+		} else if text := progress(o.Status, a.Status); text != "" {
+			add("status", a.ID, a.Title, text)
+		}
+		if a.NeedsYou && a.NeedsReason != o.NeedsReason {
+			add("needs_you", a.ID, a.Title, map[string]string{
+				"input": "Waiting for your answer", "request": "Waiting for your approval", "failed": "The run failed",
+			}[a.NeedsReason])
+		}
+	}
+	for _, a := range prev.Agents {
+		if _, gone := old[a.ID]; gone && a.ThreadID != "" {
+			add("agent_removed", a.ID, a.Title, "Agent is gone")
+		}
+	}
+	return events
+}
+
+// progress words a status change, or returns "" for one nobody needs to read about.
+func progress(from, to string) string {
+	busy := []string{"preparing", "queued", "starting", "running", "waiting"}
+	switch {
+	case from == to, slices.Contains(busy, from) && slices.Contains(busy, to):
+		return ""
+	case slices.Contains(busy, to):
+		return "Started working"
+	case to == "failed":
+		return "" // reported as needing the user
+	case to == "completed" || to == "idle" && slices.Contains(busy, from):
+		return "Finished its turn"
+	case to == "interrupted":
+		return "Was interrupted"
+	case to == "cancelled":
+		return "Was cancelled"
+	}
+	return ""
+}
+
+func trees(s Snapshot) map[string]*git.Worktree {
+	m := map[string]*git.Worktree{}
+	for _, a := range s.Agents {
+		if w := a.Worktree; w != nil && w.Path != s.Root {
+			m[w.Path] = w
+		}
+	}
+	return m
+}
+
+func name(a Agent) string {
+	if a.Title != "" {
+		return a.Title
+	}
+	if a.Worktree.Branch != "" {
+		return a.Worktree.Branch
+	}
+	return filepath.Base(a.Worktree.Path)
+}
+
+// Prepend puts new events (oldest first) on top of history, keeping MaxHistory.
+func Prepend(history, events []Event) []Event {
+	out := slices.Clone(events)
+	slices.Reverse(out)
+	out = append(out, history...)
+	if out == nil {
+		return []Event{}
+	}
+	return out[:min(len(out), MaxHistory)]
+}
+
+// Dir is the state directory for a repo, created private.
+func Dir(owner, repo string) (string, error) {
+	base := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".local", "state")
+	}
+	dir := filepath.Join(base, "integrator", owner+"-"+repo)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, os.Chmod(dir, 0o700)
+}
+
+// WriteJSON replaces path atomically, readable by the owner only.
+func WriteJSON(path string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*") // 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // no-op after the rename
+	_, err = f.Write(append(b, '\n'))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// AppendEvents adds events to a JSON-lines file.
+// shortcut: never rotated, add rotation if the file ever gets large.
+func AppendEvents(path string, events []Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	var b []byte
+	// A crash can leave half a line; do not glue the next event onto it.
+	if st, err := f.Stat(); err == nil && st.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, st.Size()-1); err == nil && last[0] != '\n' {
+			b = append(b, '\n')
+		}
+	}
+	for _, e := range events {
+		line, err := json.Marshal(e)
+		if err != nil {
+			f.Close()
+			return err
+		}
+		b = append(append(b, line...), '\n')
+	}
+	_, err = f.Write(b)
+	return errors.Join(err, f.Close())
+}
+
+// ReadHistory returns the last MaxHistory events, newest first. Broken lines are skipped.
+func ReadHistory(path string) ([]Event, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []Event{}, nil
+	}
+	if err != nil {
+		return []Event{}, err
+	}
+	defer f.Close()
+	var events []Event
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var e Event
+		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Kind != "" {
+			events = append(events, e)
+			if len(events) > MaxHistory {
+				events = events[1:]
+			}
+		}
+	}
+	return Prepend(nil, events), sc.Err()
+}

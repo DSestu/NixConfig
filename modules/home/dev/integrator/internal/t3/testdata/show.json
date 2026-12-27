@@ -1,0 +1,8 @@
+{
+  "thread": {"threadId":"thread-a","title":"Add a teapot","status":"running","branch":"teapot","worktreePath":null,"pendingRequestCount":1,"archived":false,"settled":false},
+  "messages": [
+    {"role":"user","runId":"run-1","text":"Please add a teapot."},
+    {"role":"assistant","runId":"run-1","text":"## Teapot added"}
+  ],
+  "error": null
+}

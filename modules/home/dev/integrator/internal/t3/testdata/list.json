@@ -1,0 +1,5 @@
+[
+  {"threadId":"thread-a","projectId":"project-1","title":"Add a teapot","link":"https://example.test/t/a","createdBy":"user","creationSource":"web","status":"running","latestRunId":"run-1","providerInstanceId":"claudeAgent","model":"model-x","runtimeMode":"full-access","interactionMode":"default","linkedPullRequest":null,"pullRequests":[],"pullRequestCount":0,"openPullRequestCount":0,"settled":false,"settledAt":null,"snoozed":false,"snoozedUntil":null,"pinned":false,"blockedOnThreadWait":false,"pendingBackgroundTasks":[],"waitingForInput":false,"parentThreadId":null,"relationshipToParent":null,"itemCount":3,"createdAt":"2026-01-01T10:00:00.000Z","updatedAt":"2026-01-01T10:05:00.000Z"},
+  {"threadId":"thread-b","title":"Paint the shed","status":"completed","settled":true,"parentThreadId":"thread-a","updatedAt":"2026-01-01T09:00:00.000Z"},
+  {"title":"row without an id"}
+]

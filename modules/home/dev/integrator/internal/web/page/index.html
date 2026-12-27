@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Integrator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1 id="repo">Integrator</h1>
+  <p id="live" role="status">Connecting</p>
+</header>
+<p id="notice" role="alert" hidden></p>
+<main id="main" aria-busy="true">
+  <section id="needs" aria-labelledby="needs-title">
+    <h2 id="needs-title">Needs you</h2>
+    <p class="empty" hidden>Nothing needs you right now.</p>
+    <ul class="rows"></ul>
+  </section>
+  <section id="working" aria-labelledby="working-title">
+    <h2 id="working-title">Working</h2>
+    <p class="empty" hidden>No agent is running.</p>
+    <ul class="rows"></ul>
+  </section>
+  <section id="paused" aria-labelledby="paused-title" hidden>
+    <h2 id="paused-title">Stopped, with changes in a worktree</h2>
+    <ul class="rows"></ul>
+  </section>
+  <details id="finished" class="fold" hidden>
+    <summary><h2>Finished</h2></summary>
+    <ul class="rows"></ul>
+  </details>
+  <section id="history" aria-labelledby="history-title">
+    <h2 id="history-title">History</h2>
+    <p class="empty" hidden>Changes will be listed here as they happen.</p>
+    <ol class="events"></ol>
+    <button id="more" type="button" hidden>Show all</button>
+  </section>
+  <div id="loading" aria-hidden="true"><i></i><i></i><i></i></div>
+</main>
+<noscript><p>This page needs JavaScript to show live data.</p></noscript>
+</body>
+</html>
