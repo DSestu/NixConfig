@@ -24,7 +24,11 @@ func TestClean(t *testing.T) {
 	if _, err := f.fresh().Land(ctx, "one", "Title"); err != nil {
 		t.Fatal(err)
 	}
-	f.commit("more", "later", "x") // went on after the landing
+	f.commit("more", "later", "x")                // went on after the landing
+	f.git("repo", "branch", "backup/old", "main") // not the integrator's, though it is in main
+	if f.git("repo", "ls-remote", "origin", "refs/heads/integration/one") == "" {
+		t.Fatal("nothing to clean on the remote")
+	}
 	f.write("dirty/new", "x")
 	f.write("env/.env", "SECRET=1")
 	f.write("landed/.env", "same")
@@ -81,5 +85,16 @@ func TestClean(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	f.git("repo", "rev-parse", "--verify", "work/landed") // the branch stays
+	branches := f.git("repo", "for-each-ref", "--format=%(refname:short)", "refs/heads")
+	if got, want := strings.Fields(branches), "backup/old main work/dirty work/empty work/env work/more work/open work/server work/unlanded"; strings.Join(got, " ") != want {
+		t.Errorf("branches left:\n got %v\nwant %s", got, want)
+	}
+	if out := f.git("repo", "ls-remote", "--heads", "origin"); strings.Contains(out, "integration") || !strings.Contains(out, "main") {
+		t.Errorf("remote: %s", out)
+	}
+	// A worktree that is gone already leaves its branch behind.
+	f.git("repo", "worktree", "remove", "--force", filepath.Join(f.tmp, "env"))
+	if res, err = f.fresh().Clean(ctx); err != nil || strings.Join(res.Branches, " ") != "work/env" {
+		t.Errorf("%v %+v", err, res)
+	}
 }

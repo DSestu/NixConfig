@@ -46,7 +46,8 @@ const usage = `usage: integrator <command> [--repo path]
                      find the merge that broke them
   land <topic> [--title t]
                      push and open the PR; squash-merge in your own repos
-  clean              remove the worktrees of settled threads whose work has landed
+  clean              remove the worktrees of settled threads whose work has
+                     landed, and the branches of landed work
   stop               stop the running watcher`
 
 var errInactive = errors.New("not running")

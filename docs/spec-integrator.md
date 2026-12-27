@@ -247,7 +247,8 @@ parallel. Decided by the user on 2026-12-27.
 - `integrator clean` removes a worktree when its work has landed and its threads
   are settled, without asking (the user's rule, 2026-12-27). It never forces, and
   keeps a worktree with uncommitted work, a local ignored file such as `.env`, or
-  a running process. Branches stay: a reopened thread can get its worktree back.
+  a running process. Then it deletes the branches of landed work, in the user's
+  repos also `integration/*` on the remote. Other branches stay, even merged ones.
 - The thread of an agent whose work has landed and that leaves nothing open is
   settled, never archived. In doubt it stays.
 
@@ -270,7 +271,7 @@ integrator sync <topic>               # messages asking members to take the bran
 integrator test <topic> [--again]     # full suite, once per version of the code
 integrator blame <topic> --cmd <cmd>  # the merge that broke these tests
 integrator land <topic> [--title <t>] # push, PR, and squash-merge where allowed
-integrator clean                      # remove landed worktrees of settled threads
+integrator clean                      # remove landed worktrees and branches
 integrator stop
 ```
 
@@ -351,7 +352,7 @@ func (r Repo) Classify(a, b Snapshot) (Overlap, error) {
 - Conflicts touching secrets, authentication, data migrations, or in NixConfig
   SSH, impermanence or disko.
 - Splits, when the topic requires approval.
-- Deleting any branch, or a worktree that `integrator clean` keeps.
+- Deleting a branch or worktree that `integrator clean` keeps.
 
 **Never**
 - Merge in a repo not owned by `DSestu`.

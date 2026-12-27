@@ -22,14 +22,15 @@ type Left struct {
 
 // Cleaned is the outcome of Clean.
 type Cleaned struct {
-	Removed []string `json:"removed"`
-	Kept    []Left   `json:"kept"`
+	Removed  []string `json:"removed"`
+	Branches []string `json:"branches"` // deleted, "origin/" for the remote ones
+	Kept     []Left   `json:"kept"`
 }
 
-// Clean removes the worktrees whose work has landed and whose threads are settled. Branches
-// stay, so a thread that is opened again can get its worktree back. It never forces.
+// Clean removes the worktrees whose work has landed and whose threads are settled, then the
+// branches of landed work. It never forces a worktree away.
 func (e *Env) Clean(ctx context.Context) (Cleaned, error) {
-	res := Cleaned{Removed: []string{}, Kept: []Left{}}
+	res := Cleaned{Removed: []string{}, Branches: []string{}, Kept: []Left{}}
 	if e.Snap.T3Error != "" || e.Snap.T3SeenAt == nil {
 		return res, errors.New("T3 Code is not answering, so nobody knows which threads are settled")
 	}
@@ -45,6 +46,7 @@ func (e *Env) Clean(ctx context.Context) (Cleaned, error) {
 	if err != nil {
 		return res, err
 	}
+	gone := map[string]string{} // branches of removed worktrees, with their commit
 	for i, w := range all {
 		if i == 0 || w.Error != "" || w.Path == e.Root { // the main checkout, or already gone
 			continue
@@ -98,9 +100,82 @@ func (e *Env) Clean(ctx context.Context) (Cleaned, error) {
 			continue
 		}
 		res.Removed = append(res.Removed, w.Path)
+		if w.Branch != "" {
+			gone[w.Branch] = w.Head
+		}
 		e.event("cleaned", "", "", "Removed the worktree of "+w.Branch+", its work has landed")
 	}
-	return res, nil
+	return res, e.cleanBranches(ctx, target, gone, &res)
+}
+
+// cleanBranches deletes the branches the integrator landed. A branch that is merely part of
+// the target is somebody else's: it stays, unless its worktree was just removed.
+func (e *Env) cleanBranches(ctx context.Context, target string, gone map[string]string, res *Cleaned) error {
+	all, err := wt.List(ctx, e.Root)
+	if err != nil {
+		return err
+	}
+	used := map[string]bool{strings.TrimPrefix(strings.TrimPrefix(target, "refs/heads/"), "refs/remotes/origin/"): true}
+	for _, w := range all {
+		used[w.Branch] = true
+	}
+	refs, err := git(ctx, e.Root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(refs, "\n") {
+		head, ref, _ := strings.Cut(line, " ")
+		name := strings.TrimPrefix(ref, "refs/heads/")
+		if used[name] || name == "" {
+			continue
+		}
+		landed := gone[name] == head
+		for _, r := range e.Runs {
+			if landed || r.State != "merged" || r.Tip == "" {
+				continue
+			}
+			if name == r.Branch {
+				landed = r.Tip == head
+				continue
+			}
+			in, err := ancestor(ctx, e.Root, head, r.Tip)
+			if err != nil || !in {
+				continue // the commits of an old landing may be gone
+			}
+			old, err := ancestor(ctx, e.Root, head, target)
+			landed = err == nil && !old
+		}
+		if !landed {
+			continue
+		}
+		// -D because a squash merge never looks merged to Git. The commits are in the PR.
+		if _, err := git(ctx, e.Root, "branch", "-D", "--", name); err != nil {
+			return err
+		}
+		res.Branches = append(res.Branches, name)
+	}
+	if owner, _, _ := strings.Cut(e.Name, "/"); owner != MergeOwner {
+		return nil // elsewhere the forge or a person cleans up
+	}
+	remote, err := git(ctx, e.Root, "ls-remote", "--heads", "origin", "refs/heads/"+prefix+"*")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(remote, "\n") {
+		head, ref, _ := strings.Cut(line, "\t")
+		for _, r := range e.Runs {
+			if r.State != "merged" || r.Tip != head || ref != "refs/heads/"+r.Branch || !strings.HasPrefix(r.Branch, prefix) {
+				continue
+			}
+			// The lease makes the server refuse when somebody pushed meanwhile.
+			if _, err := git(ctx, e.Root, "push", "--quiet", "--force-with-lease="+ref+":"+head, "origin", ":"+ref); err != nil {
+				return err
+			}
+			res.Branches = append(res.Branches, "origin/"+r.Branch)
+			break
+		}
+	}
+	return nil
 }
 
 // inUse says what would be lost or broken without the worktree, or "".
