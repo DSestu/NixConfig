@@ -83,7 +83,7 @@ func New(cfg Config) (*Watcher, error) {
 		current: state.Snapshot{
 			Repo: cfg.Repo, Root: cfg.Root, DefaultBranch: git.BranchName(cfg.DefaultRef),
 			Agents: []state.Agent{}, History: history, Overlaps: []git.Overlap{}, Plan: state.EmptyPlan(),
-			Runs: map[string]state.Run{}, Links: map[string]state.Link{}, Glance: state.Glance{Blocked: []state.Block{}},
+			Runs: map[string]state.Run{}, Links: map[string]state.Link{}, Glance: state.Glance{Also: []state.Doing{}, Blocked: []state.Block{}, Ready: []string{}},
 		},
 	}, nil
 }
@@ -404,11 +404,11 @@ func (w *Watcher) publish(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	defer func() { w.wake(ctx, w.Current()) }()
 	doing, err := state.ReadDoing(w.cfg.StateDir)
 	if err != nil {
 		log.Print(err)
 	}
+	defer func() { w.wake(ctx, w.Current(), doing) }()
 	next.Glance = state.Look(next, doing, maps.Clone(w.waker.news))
 
 	same, err := json.Marshal(next)

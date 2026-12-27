@@ -2,6 +2,7 @@ package watch
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,7 +48,8 @@ func TestWake(t *testing.T) {
 			t.Fatalf("woken while %v", state)
 		}
 	}
-	self["status"], self["settled"], self["waitingForInput"] = "idle", false, false
+	// Waiting for its own background work is no reason to hold news back.
+	self["status"], self["settled"], self["waitingForInput"] = "waiting", false, false
 	pass(time.Second)
 	if len(f.sent) != 1 || !strings.HasPrefix(f.sent[0], "me: ") || !strings.Contains(f.sent[0], "program: 1 new conflict(s). ") {
 		t.Fatalf("sent %v", f.sent)
@@ -74,6 +76,47 @@ func TestWake(t *testing.T) {
 	if len(f.sent) != 2 {
 		t.Errorf("woken again within the gap: %v", f.sent)
 	}
+}
+
+func TestWakeForWorkNobodyLands(t *testing.T) {
+	f := newFake(1)
+	f.rows[0]["status"], f.rows[0]["updatedAt"] = "completed", f.now.Format(time.RFC3339)
+	f.rows = append(f.rows, map[string]any{"threadId": "me", "status": "idle", "updatedAt": "1"})
+	dir := t.TempDir()
+	w := f.watcher(t, dir)
+	w.cfg.Thread, w.cfg.Worktrees = "me", nil
+	w.worktrees = []git.Worktree{{Path: "/r"}, {Path: "/w/a", Head: "h", Ahead: 1}}
+	pass := func(d time.Duration, want int) {
+		t.Helper()
+		f.now = f.now.Add(d)
+		w.readThreads(ctx)
+		w.publish(ctx)
+		if len(f.sent) != want {
+			t.Fatalf("want %d messages: %v", want, f.sent)
+		}
+	}
+	pass(0, 0)
+	pass(late, 0)
+	landing := func(m map[int]state.Doing) { m[os.Getpid()] = state.Doing{Command: "test", Topic: "x"} }
+	if err := state.EditDoing(dir, landing); err != nil {
+		t.Fatal(err)
+	}
+	pass(time.Minute, 0) // the end of the landing wakes it
+	if err := state.EditDoing(dir, func(m map[int]state.Doing) { clear(m) }); err != nil {
+		t.Fatal(err)
+	}
+	pass(time.Second, 0)
+	pass(gather, 1)
+	if !strings.Contains(f.sent[0], "1 finished agent(s) whose work nobody lands") {
+		t.Fatal(f.sent)
+	}
+	pass(wakeGap, 1)
+	for want := 2; want <= nudges; want++ {
+		pass(nudge, want-1)
+		pass(gather, want)
+	}
+	pass(nudge, nudges)
+	pass(time.Hour, nudges) // enough
 }
 
 func TestWakeForAgentsAndClicks(t *testing.T) {

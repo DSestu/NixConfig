@@ -45,7 +45,10 @@ func TestLook(t *testing.T) {
 		{name: "settled", change: func(s *Snapshot) { s.Agents[0].Settled = true }, want: "stopped settled | test one | "},
 		{name: "needs you", change: func(s *Snapshot) { s.Agents[0].NeedsYou = true }, doing: map[int]Doing{1: doing("test", "one", "", 1)}, want: "you | land one | "},
 		{name: "command", change: func(s *Snapshot) { s.Agents[0].Status = "running" }, doing: map[int]Doing{1: doing("test", "one", "", 1)}, want: "command test one | land one | "},
-		{name: "running before queued", doing: map[int]Doing{1: doing("test", "one", "", 1), 2: doing("test", "two", "queue", 2)}, want: "command test one | land one | "},
+		{name: "running before queued", doing: map[int]Doing{1: doing("test", "one", "", 1), 2: doing("test", "two", "queue", 2)}, want: "command test one + test two | land one | "},
+		{name: "beside", doing: map[int]Doing{1: doing("land", "one", "checks", 1), 2: doing("merge", "two", "", 2)}, want: "command merge two + land one | test two | "},
+		{name: "background", change: func(s *Snapshot) { s.Agents[0].Status = "waiting" }, want: "waiting | test one | "},
+		{name: "news in the background", change: func(s *Snapshot) { s.Agents[0].Status = "waiting" }, news: map[string]int{"finished": 1}, want: "soon | test one | "},
 		{name: "landing", doing: map[int]Doing{1: doing("land", "one", "checks", 1)}, want: "command land one | test two | "},
 		{name: "thinking", change: func(s *Snapshot) { s.Agents[0].Status = "running" }, news: map[string]int{"finished": 1}, want: "thinking | test one | "},
 		{name: "soon", news: map[string]int{"finished": 2}, want: "soon | test one | "},
@@ -78,6 +81,9 @@ func TestLook(t *testing.T) {
 		if d := g.Now.Doing; d != nil {
 			now += d.Command + " " + d.Topic
 		}
+		for _, d := range g.Also {
+			now += " + " + d.Command + " " + d.Topic
+		}
 		next, stuck := "", []string{}
 		if n := g.Next; n != nil {
 			next = strings.TrimSpace(n.Action + " " + n.Topic + " " + n.Agent)
@@ -87,6 +93,37 @@ func TestLook(t *testing.T) {
 		}
 		if got := strings.TrimSpace(now) + " | " + next + " | " + strings.Join(stuck, ","); got != tc.want {
 			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestReady(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Agent, *Snapshot)
+		doing  map[int]Doing
+		want   int
+	}{
+		{name: "finished", want: 1},
+		{name: "no topic", change: func(_ *Agent, s *Snapshot) { s.Plan.Topics = nil }, want: 1},
+		{name: "beside another", doing: map[int]Doing{1: {Topic: "x"}}, want: 1},
+		{name: "landing", doing: map[int]Doing{1: {Topic: "one"}}},
+		{name: "at work", change: func(a *Agent, _ *Snapshot) { a.Status = "running" }},
+		{name: "asks", change: func(a *Agent, _ *Snapshot) { a.Asks = "Go?" }},
+		{name: "settled", change: func(a *Agent, _ *Snapshot) { a.Settled = true }},
+		{name: "main checkout", change: func(a *Agent, _ *Snapshot) { a.SharedCheckout = true }},
+		{name: "nothing new", change: func(a *Agent, _ *Snapshot) { a.Worktree.Ahead = 0 }},
+		{name: "uncommitted", change: func(a *Agent, _ *Snapshot) { a.Worktree.Files = []git.File{{Uncommitted: true}} }},
+		{name: "landed", change: func(_ *Agent, s *Snapshot) { s.Runs["one"] = Run{State: "merged"} }},
+		{name: "hold", change: func(_ *Agent, s *Snapshot) { s.Controls.Holds = map[string]bool{"one": true} }},
+	} {
+		s := Snapshot{Agents: []Agent{{ID: "a", Status: "completed", Worktree: &git.Worktree{Path: "/a", Ahead: 1}}}, Runs: map[string]Run{},
+			Plan: Plan{Topics: []Topic{{ID: "one", Members: []string{"a"}}}}}
+		if tc.change != nil {
+			tc.change(&s.Agents[0], &s)
+		}
+		if got := Ready(s, tc.doing); len(got) != tc.want {
+			t.Errorf("%s: %d ready", tc.name, len(got))
 		}
 	}
 }

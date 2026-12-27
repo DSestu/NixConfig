@@ -15,6 +15,8 @@ const (
 	gather  = time.Minute      // events this close together make one message
 	wakeGap = 3 * time.Minute  // a conflict can come and go while an agent types
 	late    = 10 * time.Minute // after this, a worker did not follow a request to take in a branch
+	nudge   = 30 * time.Minute // between reminders of finished work that nobody lands
+	nudges  = 3                // then the integrator has its reasons
 )
 
 // kinds of news, in the order they are told.
@@ -25,6 +27,7 @@ var kinds = []struct{ key, text string }{
 	{"conflict", "%d new conflict(s)"},
 	{"finished", "%d finished agent(s)"},
 	{"late", "%d agent(s) that did not take in their branch"},
+	{"stuck", "%d finished agent(s) whose work nobody lands"},
 }
 
 // waker tells the integrator agent when there is something to do.
@@ -71,12 +74,22 @@ func facts(s state.Snapshot, now time.Time) map[string]bool {
 
 // wake sends at most one message for all the news since the last one. The text holds no
 // thread or branch names: those are written by other agents.
-func (w *Watcher) wake(ctx context.Context, s state.Snapshot) {
+func (w *Watcher) wake(ctx context.Context, s state.Snapshot, doing map[int]state.Doing) {
 	if w.cfg.Thread == "" || s.T3SeenAt == nil || s.T3Error != "" {
 		return
 	}
 	k, now := &w.waker, w.cfg.Now()
 	keys, busy := facts(s, now), map[string]bool{}
+	// A running landing or subagent wakes the integrator when it ends.
+	if len(doing) == 0 && slices.ContainsFunc(s.Agents, func(a state.Agent) bool { return a.Integrator && !a.Busy() }) {
+		for _, a := range state.Ready(s, doing) {
+			if at := a.Since(); !at.IsZero() && now.Sub(at) > late {
+				if n := int((now.Sub(at) - late) / nudge); n < nudges {
+					keys[fmt.Sprintf("stuck:%s %s %d", a.ID, a.Worktree.Head, n)] = true
+				}
+			}
+		}
+	}
 	first := k.seen == nil
 	if first {
 		k.news = map[string]int{}
@@ -90,8 +103,8 @@ func (w *Watcher) wake(ctx context.Context, s state.Snapshot) {
 	for key := range keys {
 		kind, _, _ := strings.Cut(key, ":")
 		// The agent plans what is there when it starts the program, but a click from
-		// before a restart must not get lost.
-		if !k.seen[key] && (!first || kind == "request") {
+		// before a restart must not get lost, nor work that finished meanwhile.
+		if !k.seen[key] && (!first || kind == "request" || kind == "stuck") {
 			tell(kind)
 		}
 	}
@@ -112,9 +125,10 @@ func (w *Watcher) wake(ctx context.Context, s state.Snapshot) {
 	if k.since.IsZero() || !hurry && (now.Sub(k.since) < gather || now.Sub(k.last) < wakeGap) {
 		return
 	}
-	// A thread with an open question would take the message as its answer; a busy one would
+	// A thread with an open question would take the message as its answer; one in a turn would
 	// queue a turn per message; a settled one was closed by the user. The news is kept.
-	if self == nil || self.Settled || self.NeedsYou || self.Busy() || now.Sub(k.last) < Interval {
+	// "waiting" means that only its background work runs: a message starts a turn beside it.
+	if self == nil || self.Settled || self.NeedsYou || self.Busy() && self.Status != "waiting" || now.Sub(k.last) < Interval {
 		return
 	}
 	k.last = now // also after a failure, so a broken T3 is not hammered
