@@ -276,3 +276,69 @@ main[data-slot="sidebar-inset"] :is(header[data-chat-header], [data-workspace-ar
 @keyframes pc-flip { 50% { scale: 1 .1; } }
 @keyframes pc-slidein { from { translate: -24px 0; opacity: 0; } }
 @keyframes pc-fadegrey { from { filter: none; } }
+
+/* ---------------------------------------------------------------------------
+   The integrator on its project's line (content.js: placePets). Its own row
+   leaves the list; the pet is the dashboard's octopus with the same motion
+   (integrator/internal/web/page/app.css). */
+[data-pc-integrator] { display: none !important; }
+[data-pc-home] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 4px; }
+/* T3's hover button is placed from the right edge: keep it on the project's side. */
+[data-pc-home] > :not(.pc-pet) { grid-area: 1 / 1 / 2 / 2; }
+.pc-pet {
+  --pet: var(--pc-row, var(--sidebar-muted-foreground));
+  --pet-fill: 14%;
+  --hue: color-mix(in oklab, var(--pet) 62%, white);
+  --on-hue: oklch(.19 .035 172);
+  --ink: var(--sidebar-foreground);
+  --ground: var(--sidebar);
+  --channel: color-mix(in srgb, var(--pet) 26%, var(--sidebar));
+  --clash: oklch(.62 .21 31);
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  block-size: 28px;
+  padding-inline: 9px 5px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--pet) var(--pet-fill), var(--sidebar));
+  color: color-mix(in srgb, var(--sidebar-foreground) 80%, var(--pet));
+  font-size: 11px;
+  text-decoration: none;
+}
+.pc-pet:hover { --pet-fill: 22%; }
+.pc-pet[aria-current] { --pet-fill: 32%; }
+.pc-pet:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pc-pet[data-asks] { color: color-mix(in srgb, #d97706 50%, var(--sidebar-foreground)); font-weight: 600; }
+.pc-pet > span { white-space: nowrap; }
+.pc-pet > svg { flex: none; inline-size: 28px; block-size: 28px; overflow: visible; fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.pc-pet .skin { fill: var(--hue); }
+.pc-pet .dark { fill: var(--on-hue); stroke: none; }
+.pc-pet .ink { fill: var(--ink); stroke: none; }
+.pc-pet .pale { fill: var(--ground); }
+.pc-pet .lens { fill: color-mix(in oklab, var(--ground) 60%, transparent); }
+.pc-pet .face { stroke: var(--on-hue); }
+.pc-pet .yarn { stroke: var(--hue); stroke-width: 5; stroke-dasharray: 7 13; animation: pc-pet-pull .9s steps(20) infinite; }
+.pc-pet[data-pose=idle] svg { opacity: .62; }
+.pc-pet[data-pose=idle] .skin { fill: var(--channel); }
+.pc-pet[data-pose=idle] .face { stroke: var(--ink); }
+.pc-pet[data-pose=stopped] :is(svg, .skin, .face) { stroke: var(--clash); }
+.pc-pet[data-pose=stopped] .skin { fill: var(--ground); }
+.pc-pet .tug { animation: pc-pet-tug 1.5s ease-in-out infinite; }
+.pc-pet .tug.back { animation-delay: -.75s; }
+.pc-pet .scan { animation: pc-pet-scan 2.2s ease-in-out infinite alternate; }
+.pc-pet .push { animation: pc-pet-push 1.1s cubic-bezier(.5, 0, .2, 1) infinite; }
+.pc-pet .rise { animation: pc-pet-rise 1.1s linear infinite; }
+.pc-pet .rise.r1 { animation-delay: -.37s; }
+.pc-pet .rise.r2 { animation-delay: -.74s; }
+.pc-pet .turn { animation: pc-pet-turn 9s linear infinite; }
+.pc-pet .look { animation: pc-pet-look 9s linear infinite; }
+@keyframes pc-pet-pull { to { stroke-dashoffset: -20; } }
+@keyframes pc-pet-tug { 0%, 100% { transform: translateY(5px); } 50% { transform: translateY(-6px); } }
+@keyframes pc-pet-scan { from { transform: translateY(-20px); } to { transform: translateY(22px); } }
+@keyframes pc-pet-push { 0%, 100% { transform: translateY(5px); } 45% { transform: translateY(-7px); } }
+@keyframes pc-pet-rise { from { transform: translateY(12px); opacity: 0; } 40% { opacity: 1; } to { transform: translateY(-8px); opacity: 0; } }
+@keyframes pc-pet-turn { to { transform: rotate(360deg); } }
+@keyframes pc-pet-look { 0%, 100% { transform: translate(0, -3px); } 25% { transform: translate(4px, 0); } 50% { transform: translate(0, 3px); } 75% { transform: translate(-4px, 0); } }
+@media (prefers-reduced-motion: reduce) { .pc-pet * { animation: none !important; } }
