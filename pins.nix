@@ -64,4 +64,13 @@
     rev = "d5cc6833999746cffdfe0598f7bc801a57b887a9";
     hash = "sha256:08yyqnikwdgacdyxg29chdygmj3vn6l8zwpf0v470nnq3zpzz72s";
   };
+
+  # devenv: nixos-unstable builds its Nix 2.35 fork against libgit2 2.x, which
+  # doesn't compile. This is the merge commit of the fix (NixOS/nixpkgs#607650);
+  # drop the pin once the main nixpkgs input contains it.
+  devenv = {
+    # 2.4.0
+    rev = "71f7d8940d87b4f5940ca1acaa635d464f3cba89";
+    hash = "sha256-pw5udmfCRSEYxMrZHfSG2fzbXxZJWvcjeAQLpXTEQiY=";
+  };
 }
