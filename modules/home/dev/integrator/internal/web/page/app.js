@@ -272,7 +272,7 @@ function buildModel() {
     });
   }
   const placed = new Set(topics.flatMap((t) => t.members.map((a) => a.id)));
-  const rest = snapshot.agents.filter((a) => !placed.has(a.id) && (!a.integrator || wants(a)));
+  const rest = snapshot.agents.filter((a) => !placed.has(a.id) && !a.integrator);
   // Busy agents refresh constantly; ordering them by age would make cards jump.
   const loose = rest.filter((a) => groupOf(a) !== "finished").sort((x, y) => titleOf(x).localeCompare(titleOf(y))).map(cardOf).sort((x, y) => order[x.mood] - order[y.mood]);
   const columns = [...topics];
@@ -285,7 +285,7 @@ function buildModel() {
   }
   return {
     columns, topics, loose,
-    finished: rest.filter((a) => groupOf(a) === "finished" && !a.integrator && (a.settled || !a.threadId)).sort((x, y) => (y.updatedAt || "").localeCompare(x.updatedAt || "")),
+    finished: rest.filter((a) => groupOf(a) === "finished" && (a.settled || !a.threadId)).sort((x, y) => (y.updatedAt || "").localeCompare(x.updatedAt || "")),
     // Stopped, not settled and without a question, also when its card is in a column.
     done: snapshot.agents.filter((a) => a.threadId && !a.integrator && !a.settled && !wants(a) && !BUSY.has(a.status)).sort((x, y) => (y.updatedAt || "").localeCompare(x.updatedAt || "")),
   };
