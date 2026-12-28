@@ -9,6 +9,10 @@ const SEL = {
   // Thread rows in every sidebar layout (cards, slim, grouped by project).
   row: '[data-sidebar-row][role="button"][aria-label]:not([data-sidebar-row$=":more"])',
 };
+// Not in SEL: a sidebar that is not grouped by project has no folders.
+const FOLDER = '[data-testid="sidebar-project-folder"]';
+const FOLDER_KEY = "folder:"; // start of a folder's data-sidebar-row
+const PET_MS = 3000;
 const PROJECT_PREFIX = "New thread in ";
 // Status label inside a row: T3's own text node holds "Working", "Done"...
 // Not in SEL: a sidebar with no running thread has none.
@@ -21,6 +25,8 @@ const LOG = "[t3-project-colors]";
 const root = document.documentElement;
 let picks = {};
 let defaults = { tint: PC.DEFAULT_TINT, projects: {} };
+let integrators = []; // PET.briefs of the integrators on this machine
+let homes = {}; // integrator thread id -> its folder's data-sidebar-row, for when the folder is closed
 let pending = false;
 const changed = PC.changeTracker();
 
@@ -32,11 +38,12 @@ async function init() {
       console.warn(LOG, "defaults.json unreadable, using none:", e);
       return defaults;
     }),
-    chrome.storage.local.get("picks"),
+    chrome.storage.local.get(["picks", "homes"]),
     asset("project-colors.css").then((r) => r.text()),
   ]);
   defaults = loadedDefaults;
   picks = stored.picks ?? {};
+  homes = stored.homes ?? {};
 
   const style = document.createElement("style");
   style.id = "pc-style";
@@ -50,7 +57,7 @@ async function init() {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["aria-label", "data-sidebar-section"],
+    attributeFilter: ["aria-label", "aria-current", "data-sidebar-section"],
     characterData: true, // "Setting up" -> "Working" -> "Goal" keep the same icon
   });
   // Theme and light/dark switches change the thread list's color.
@@ -63,6 +70,9 @@ async function init() {
   });
   schedule();
   setTimeout(checkHooks, 5000);
+  askIntegrators();
+  setInterval(askIntegrators, PET_MS);
+  document.addEventListener("visibilitychange", askIntegrators);
 }
 
 function schedule() {
@@ -98,7 +108,8 @@ function update() {
   const edge = list ? getComputedStyle(list).backgroundColor : "";
   if (root.style.getPropertyValue("--pc-edge") !== edge) root.style.setProperty("--pc-edge", edge);
 
-  const rows = [...document.querySelectorAll(SEL.row)];
+  placePets(); // first: it hides rows, and hidden rows must not count below
+  const rows = [...document.querySelectorAll(SEL.row)].filter((row) => !row.closest("[data-pc-integrator]"));
   const keys = rows.map((row) => {
     const rowColor = PC.resolveColor(PC.projectFromRowLabel(row.getAttribute("aria-label")), picks, defaults);
     setColor(row, "--pc-row", "data-pc-row", rowColor);
@@ -114,18 +125,119 @@ function update() {
   placeSwatch(project, color);
 }
 
+async function askIntegrators() {
+  if (document.hidden) return;
+  try {
+    const next = (await chrome.runtime.sendMessage("integrators")) ?? [];
+    if (JSON.stringify(next) === JSON.stringify(integrators)) return;
+    integrators = next;
+  } catch {
+    if (!integrators.length) return;
+    integrators = []; // the extension was reloaded or removed: give T3 its rows back
+  }
+  schedule();
+}
+
+// The integrator's thread leaves the list and sits on its project's line.
+function placePets() {
+  const folders = new Map();
+  for (const li of document.querySelectorAll(FOLDER)) {
+    const key = li.querySelector("[data-project-folder]")?.dataset.sidebarRow;
+    if (key) folders.set(key, li);
+  }
+  const allRows = [...document.querySelectorAll(SEL.row)];
+  const hidden = new Set();
+  const used = new Set();
+  for (const brief of folders.size ? integrators : []) {
+    const row = allRows.find((r) => r.dataset.sidebarRow.endsWith(brief.threadId));
+    const parent = row?.dataset.sidebarParent ?? "";
+    if (parent.startsWith(FOLDER_KEY) && homes[brief.threadId] !== parent) {
+      homes = { ...homes, [brief.threadId]: parent };
+      chrome.storage.local.set({ homes }).catch((e) => console.error(LOG, "could not save the pet's project:", e));
+    }
+    const item = row?.closest("li[data-thread-item]");
+    const folder = folders.get(homes[brief.threadId]);
+    const look = PET.look(brief, row ? statusOf(row).kind : null);
+    // Pinned or settled by the user: that place wins.
+    if (!folder || !look || used.has(folder) || ["pinned", "settled"].includes(item?.dataset.sidebarSection)) continue;
+    used.add(folder);
+    if (item) hidden.add(item);
+    paintPet(folder, brief, look, row);
+  }
+  for (const li of document.querySelectorAll("[data-pc-integrator]")) if (!hidden.has(li)) li.removeAttribute("data-pc-integrator");
+  for (const li of hidden) toggleIfChanged(li, "data-pc-integrator", true);
+  for (const pet of document.querySelectorAll(".pc-pet")) {
+    if (used.has(pet.parentElement)) continue;
+    pet.parentElement.removeAttribute("data-pc-home");
+    pet.remove();
+  }
+}
+
+function paintPet(folder, brief, { pose, text, topic, asks }, row) {
+  let pet = folder.querySelector(":scope > .pc-pet");
+  if (!pet) {
+    pet = document.createElement("a");
+    pet.className = "pc-pet";
+    const words = document.createElement("span");
+    const drawing = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    drawing.setAttribute("viewBox", "-50 -50 100 100");
+    drawing.setAttribute("aria-hidden", "true");
+    pet.append(words, drawing);
+    pet.addEventListener("click", openIntegrator);
+    folder.append(pet);
+    folder.setAttribute("data-pc-home", "");
+  }
+  const project = folder.querySelector("[data-sidebar-action-for]")?.getAttribute("aria-label")?.slice(PROJECT_PREFIX.length);
+  setColor(pet, "--pc-row", "data-pc-tinted", PC.resolveColor(project, picks, defaults));
+  setAttr(pet, "data-thread", brief.threadId);
+  // The link is https://app.t3.codes/threads/<environment>/<thread>; here the page is /<environment>/<thread>.
+  setAttr(pet, "href", `/${brief.link?.split("/").at(-2)}/${brief.threadId}`);
+  const doing = topic ? `${text} ${topic}` : text;
+  setAttr(pet, "aria-label", `Integrator of ${project ?? "this project"}: ${doing}`);
+  setAttr(pet, "title", `Integrator: ${doing}`);
+  setAttr(pet, "aria-current", row?.getAttribute("aria-current") ?? null);
+  toggleIfChanged(pet, "data-asks", Boolean(asks));
+  const [words, drawing] = pet.children;
+  if (words.textContent !== text) words.textContent = text;
+  if (pet.dataset.pose !== pose) {
+    pet.dataset.pose = pose;
+    drawing.replaceChildren();
+    draw(PET.POSES[pose], drawing);
+  }
+}
+
+function draw(parts, parent) {
+  for (const [tag, attrs, ...inner] of parts) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    parent.append(node);
+    draw(inner, node);
+  }
+}
+
+// T3's own row opens the thread without a page load. It is missing while the
+// folder is closed; then the link does it.
+function openIntegrator(event) {
+  if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const id = event.currentTarget.dataset.thread;
+  const row = [...document.querySelectorAll(SEL.row)].find((r) => r.dataset.sidebarRow.endsWith(id));
+  if (!row) return;
+  event.preventDefault();
+  row.click();
+}
+
+function statusOf(row) {
+  for (const label of row.querySelectorAll(STATUS_LABEL)) {
+    const text = [...label.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
+    const kind = PC.statusKind(text);
+    if (kind) return { label, kind };
+  }
+  return { label: null, kind: null };
+}
+
 // Marks the row with its status kind and section; CSS animates on those.
 function animateRow(row) {
-  let label = null;
-  let kind = null;
-  for (const span of row.querySelectorAll(STATUS_LABEL)) {
-    const text = [...span.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
-    kind = PC.statusKind(text);
-    if (kind) {
-      label = span;
-      break;
-    }
-  }
+  const { label, kind } = statusOf(row);
   setAttr(row, "data-pc-status", kind);
   if (label) {
     toggleIfChanged(label, "data-pc-status-label", true);

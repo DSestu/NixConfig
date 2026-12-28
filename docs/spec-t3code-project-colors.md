@@ -60,12 +60,13 @@ Chrome dropped `--load-extension`, so loading is a one-time manual step.
 ```
 modules/home/t3code-project-colors/
   manifest.json        MV3; content script on app.t3.codes and localhost/127.0.0.1:3773 (`t3local`); Alt+Shift+R
-  background.js        Service worker: Alt+Shift+R → chrome.runtime.reload() + tab reload
+  background.js        Service worker: Alt+Shift+R → chrome.runtime.reload() + tab reload; reads the integrator's state
   content.js           Finds the open project, sets attributes, injects the picker
   colors.js            Pure logic: merge defaults and picks, validate hex (tested)
+  pet.js               The integrator's pet: drawing, poses, words (tested)
   project-colors.css   The four tint rules, keyed on attributes content.js sets
   defaults.json        Repo defaults: { "tint": 9, "projects": { "<projectKey>": "#hex" } }
-  test/colors.test.js  node --test cases for colors.js
+  test/                node --test cases for colors.js and pet.js
 docs/spec-t3code-project-colors.md   This file
 ```
 
@@ -129,6 +130,14 @@ function apply(projectKey, color) {
 - **Thread animations:** each sidebar row also gets its status kind, section
   and one-off cues as attributes, animated in CSS. See
   `docs/spec-t3code-thread-animations.md`.
+- **Integrator pet:** in a sidebar grouped by project, the integrator's thread
+  leaves the list and shows as the dashboard's octopus on its project's line:
+  pose and one word, the topic in the tooltip, a click opens the thread. The
+  state comes from `http://127.0.0.1:4780/api/state` every 3 s while the tab is
+  visible; only the thread's id and link, the state and the topic title are kept. T3's row
+  tells which project it belongs to; that is remembered in
+  `chrome.storage.local`, so a closed folder shows the pet too. A thread the
+  user pinned or settled, a flat sidebar, or no integrator: T3's row stays as it is.
 
 ## Testing Strategy
 
@@ -148,7 +157,8 @@ function apply(projectKey, color) {
   `app.t3.codes` and the local server on port 3773; touching `modules/home/t3code.nix` beyond a comment;
   committing (core git rules apply).
 - **Never:** call T3's server or APIs; read or send thread content; request
-  host permissions beyond `app.t3.codes` and `localhost`/`127.0.0.1:3773`; touch the existing `tasks/plan.md`
+  host permissions beyond `app.t3.codes`, `localhost`/`127.0.0.1:3773` and,
+  read-only, the integrator on `127.0.0.1:4780` (approved 2026-12-28); touch the existing `tasks/plan.md`
   and `tasks/todo.md` (they belong to other work in progress).
 
 ## Success Criteria
