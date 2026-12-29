@@ -52,8 +52,8 @@
     humanizer = {
       owner = "blader";
       repo = "humanizer";
-      rev = "772ddef05eaca885ea74a24eb3ff56c96a200a3b";
-      hash = "sha256-LkiE6+WiOdE63mXAQ8EtwQYUcwnTrd+umYNxEWCXtfU=";
+      rev = "897c4c2d4ba6af94e842382c0a1df9fea419e121";
+      hash = "sha256-RgdxFWEu2kpIemjo/hmRJMZSqkeB0KaHGp9kOYAcQuw=";
       plugins = {
         humanizer = {
           version = "2.11.2";
