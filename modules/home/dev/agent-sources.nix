@@ -228,8 +228,8 @@
     firecrawl = {
       owner = "firecrawl";
       repo = "firecrawl";
-      rev = "f9f78beab42ab2d645514b072b978137822a5146";
-      hash = "sha256-ip7ff2VswTTpwfV+5cUJSs7CdoKjGFzXIvsEWvDU2MA=";
+      rev = "dc89231329ee47833ef13ef96e6f4bf87066a900";
+      hash = "sha256-2wjIXb843RlTIdVD3+s1gkrbf/gOgvF/xafUq8qyMUs=";
       skillsSubpath = "skills";
     };
     claude-trading-skills = {
