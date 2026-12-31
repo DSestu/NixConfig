@@ -235,8 +235,8 @@
     claude-trading-skills = {
       owner = "tradermonty";
       repo = "claude-trading-skills";
-      rev = "1c715b13a52c3f87e60e4d373676f600e1b4fd18";
-      hash = "sha256-agb3PltPocmnYSGjXTypqbCk/1uIOvIJwchiLqqaJtU=";
+      rev = "2e6ccd1c4f431ba57be7d8a86cdb8a376dfd721f";
+      hash = "sha256-LG3FCw+Uz1HAQbWMlBDFHWO51s3J6+PKEKw5mWsUnHU=";
       skillsSubpath = "skills";
     };
   };
