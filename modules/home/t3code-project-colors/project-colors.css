@@ -284,7 +284,7 @@ main[data-slot="sidebar-inset"] :is(header[data-chat-header], [data-workspace-ar
 [data-pc-integrator] { display: none !important; }
 [data-pc-home] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 4px; }
 /* T3's hover button is placed from the right edge: keep it on the project's side. */
-[data-pc-home] > :not(.pc-pet) { grid-area: 1 / 1 / 2 / 2; }
+[data-pc-home] > :not(.pc-pet, .pc-dash) { grid-area: 1 / 1 / 2 / 2; }
 .pc-pet {
   --pet: var(--pc-row, var(--sidebar-muted-foreground));
   --pet-fill: 14%;
@@ -312,6 +312,28 @@ main[data-slot="sidebar-inset"] :is(header[data-chat-header], [data-workspace-ar
 .pc-pet:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pc-pet[data-asks] { color: color-mix(in srgb, #d97706 50%, var(--sidebar-foreground)); font-weight: 600; }
 .pc-pet > span { white-space: nowrap; }
+/* The dashboard link covers the pet's word, up to the drawing, and replaces it on hover. */
+.pc-dash {
+  grid-area: 1 / 2;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  inline-size: calc(100% - 40px);
+  block-size: 24px;
+  margin-inline-start: 3px;
+  border-radius: 7px;
+  color: var(--sidebar-foreground);
+  opacity: 0;
+}
+.pc-dash > svg { inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+.pc-dash:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--sidebar-foreground) 14%, transparent); }
+.pc-dash:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pc-pet:hover + .pc-dash, .pc-dash:is(:hover, :focus-visible) { opacity: 1; }
+.pc-pet:hover > span, .pc-pet:has(+ .pc-dash:is(:hover, :focus-visible)) > span { visibility: hidden; }
+@media (hover: none) {
+  .pc-dash { opacity: 1; }
+  .pc-pet > span { visibility: hidden; }
+}
 .pc-pet > svg { flex: none; inline-size: 28px; block-size: 28px; overflow: visible; fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .pc-pet .skin { fill: var(--hue); }
 .pc-pet .dark { fill: var(--on-hue); stroke: none; }
