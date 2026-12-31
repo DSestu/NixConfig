@@ -132,7 +132,9 @@ function apply(projectKey, color) {
   `docs/spec-t3code-thread-animations.md`.
 - **Integrator pet:** in a sidebar grouped by project, the integrator's thread
   leaves the list and shows as the dashboard's octopus on its project's line:
-  pose and one word, the topic in the tooltip, a click opens the thread. The
+  pose and one word, the topic in the tooltip, a click opens the thread. On
+  hover (always, on touch screens) a dashboard icon replaces the word and opens
+  the integrator's page at the address that answered. The
   state comes from `/api/state` on `http://127.0.0.1:4780` every 3 s, and on
   `https://nixos-wsl.tail6c627.ts.net:4780` (Tailscale, for T3 opened on another
   computer) every 15 s, while the tab is

@@ -20,7 +20,7 @@ function load(answers) {
   const chrome = { commands: { onCommand: event }, runtime: { onInstalled: event, onMessage: { addListener: (f) => (listener = f) } } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../background.js"), "utf8"), { chrome, fetch, PET, AbortSignal, importScripts() {} });
   const ask = () => new Promise((reply) => listener("integrators", null, reply));
-  return { calls, ids: async () => Array.from(await ask(), (b) => b.threadId) };
+  return { calls, ask, ids: async () => Array.from(await ask(), (b) => b.threadId) };
 }
 const ok = (id) => async () => ({ ok: true, json: async () => state(id) });
 const down = async () => { throw new Error("refused"); };
@@ -30,6 +30,12 @@ test("another computer gets the integrator over Tailscale", async () => {
   assert.deepEqual(await ids(), ["wsl"]);
   assert.deepEqual(await ids(), ["wsl"]);
   assert.deepEqual(calls, { local: 2, remote: 1 }); // the remote one is asked less often
+});
+
+test("the dashboard link is the address that answered", async () => {
+  const pages = async (answers) => Array.from(await load(answers).ask(), (b) => b.page);
+  assert.deepEqual(await pages({ local: down, remote: ok("wsl") }), ["https://nixos-wsl.tail6c627.ts.net:4780/"]);
+  assert.deepEqual(await pages({ local: ok("wsl"), remote: down }), ["http://127.0.0.1:4780/"]);
 });
 
 test("both are shown, and none is no pet", async () => {

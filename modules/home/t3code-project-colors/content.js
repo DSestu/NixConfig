@@ -169,6 +169,7 @@ function placePets() {
   for (const pet of document.querySelectorAll(".pc-pet")) {
     if (used.has(pet.parentElement)) continue;
     pet.parentElement.removeAttribute("data-pc-home");
+    pet.nextElementSibling.remove(); // its dashboard link
     pet.remove();
   }
 }
@@ -184,7 +185,7 @@ function paintPet(folder, brief, { pose, text, topic, asks }, row) {
     drawing.setAttribute("aria-hidden", "true");
     pet.append(words, drawing);
     pet.addEventListener("click", openIntegrator);
-    folder.append(pet);
+    folder.append(pet, createDashboardLink());
     folder.setAttribute("data-pc-home", "");
   }
   const project = folder.querySelector("[data-sidebar-action-for]")?.getAttribute("aria-label")?.slice(PROJECT_PREFIX.length);
@@ -197,6 +198,9 @@ function paintPet(folder, brief, { pose, text, topic, asks }, row) {
   setAttr(pet, "title", `Integrator: ${doing}`);
   setAttr(pet, "aria-current", row?.getAttribute("aria-current") ?? null);
   toggleIfChanged(pet, "data-asks", Boolean(asks));
+  const dashboard = pet.nextElementSibling;
+  setAttr(dashboard, "href", brief.page);
+  setAttr(dashboard, "aria-label", `Open the integrator's dashboard for ${project ?? "this project"}`);
   const [words, drawing] = pet.children;
   if (words.textContent !== text) words.textContent = text;
   if (pet.dataset.pose !== pose) {
@@ -204,6 +208,21 @@ function paintPet(folder, brief, { pose, text, topic, asks }, row) {
     drawing.replaceChildren();
     draw(PET.POSES[pose], drawing);
   }
+}
+
+// Lies over the pet's word and shows on hover, so the project name keeps its room.
+function createDashboardLink() {
+  const link = document.createElement("a");
+  link.className = "pc-dash";
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.title = "Open the integrator's dashboard";
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  draw([[3, 3, 9], [14, 3, 5], [14, 12, 9], [3, 16, 5]].map(([x, y, height]) => ["rect", { x, y, width: 7, height, rx: 1.5 }]), icon);
+  link.append(icon);
+  return link;
 }
 
 function draw(parts, parent) {

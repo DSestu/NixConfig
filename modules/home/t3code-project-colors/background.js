@@ -14,8 +14,8 @@ importScripts("pet.js");
 // The integrator runs on nixos-wsl. Other computers reach it through Tailscale,
 // less often: its whole state is over 1 MB.
 const SOURCES = [
-  { url: "http://127.0.0.1:4780/api/state", every: 0, timeout: 2500 },
-  { url: "https://nixos-wsl.tail6c627.ts.net:4780/api/state", every: 15000, timeout: 10000 },
+  { page: "http://127.0.0.1:4780/", every: 0, timeout: 2500 },
+  { page: "https://nixos-wsl.tail6c627.ts.net:4780/", every: 15000, timeout: 10000 },
 ];
 
 // The first answer is waited for; later ones replace it when they arrive, so a
@@ -24,9 +24,9 @@ function ask(source) {
   if (source.asking || Date.now() - source.at < source.every) return source.briefs;
   source.asking = true;
   source.at = Date.now();
-  const next = fetch(source.url, { signal: AbortSignal.timeout(source.timeout) })
+  const next = fetch(`${source.page}api/state`, { signal: AbortSignal.timeout(source.timeout) })
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-    .then((state) => PET.briefs(state))
+    .then((state) => PET.briefs(state).map((brief) => ({ ...brief, page: source.page })))
     .catch(() => []) // no integrator there: no pet
     .finally(() => {
       source.asking = false;
