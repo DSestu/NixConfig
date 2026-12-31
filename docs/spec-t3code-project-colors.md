@@ -133,7 +133,9 @@ function apply(projectKey, color) {
 - **Integrator pet:** in a sidebar grouped by project, the integrator's thread
   leaves the list and shows as the dashboard's octopus on its project's line:
   pose and one word, the topic in the tooltip, a click opens the thread. The
-  state comes from `http://127.0.0.1:4780/api/state` every 3 s while the tab is
+  state comes from `/api/state` on `http://127.0.0.1:4780` every 3 s, and on
+  `https://nixos-wsl.tail6c627.ts.net:4780` (Tailscale, for T3 opened on another
+  computer) every 15 s, while the tab is
   visible; only the thread's id and link, the state and the topic title are kept. T3's row
   tells which project it belongs to; that is remembered in
   `chrome.storage.local`, so a closed folder shows the pet too. A thread the
@@ -158,7 +160,7 @@ function apply(projectKey, color) {
   committing (core git rules apply).
 - **Never:** call T3's server or APIs; read or send thread content; request
   host permissions beyond `app.t3.codes`, `localhost`/`127.0.0.1:3773` and,
-  read-only, the integrator on `127.0.0.1:4780` (approved 2026-12-28); touch the existing `tasks/plan.md`
+  read-only, the integrator on `127.0.0.1:4780` (approved 2026-12-28) and on nixos-wsl over Tailscale (approved 2026-12-31); touch the existing `tasks/plan.md`
   and `tasks/todo.md` (they belong to other work in progress).
 
 ## Success Criteria

@@ -9,13 +9,34 @@ chrome.runtime.onInstalled.addListener(async () => {
   for (const tab of tabs) chrome.tabs.reload(tab.id);
 });
 
-// The page may not read the integrator's local address itself (another origin).
+// The page may not read the integrator's address itself (another origin).
 importScripts("pet.js");
+// The integrator runs on nixos-wsl. Other computers reach it through Tailscale,
+// less often: its whole state is over 1 MB.
+const SOURCES = [
+  { url: "http://127.0.0.1:4780/api/state", every: 0, timeout: 2500 },
+  { url: "https://nixos-wsl.tail6c627.ts.net:4780/api/state", every: 15000, timeout: 10000 },
+];
+
+// The first answer is waited for; later ones replace it when they arrive, so a
+// slow or unreachable address does not hold up the other.
+function ask(source) {
+  if (source.asking || Date.now() - source.at < source.every) return source.briefs;
+  source.asking = true;
+  source.at = Date.now();
+  const next = fetch(source.url, { signal: AbortSignal.timeout(source.timeout) })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((state) => PET.briefs(state))
+    .catch(() => []) // no integrator there: no pet
+    .finally(() => {
+      source.asking = false;
+      source.briefs = next;
+    });
+  return (source.briefs ??= next);
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message !== "integrators") return;
-  fetch("http://127.0.0.1:4780/api/state", { signal: AbortSignal.timeout(2500) })
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-    .then((state) => reply(PET.briefs(state)))
-    .catch(() => reply([])); // no integrator on this machine: no pet
+  Promise.all(SOURCES.map(ask)).then((lists) => reply(lists.flat()));
   return true; // the reply comes later
 });
