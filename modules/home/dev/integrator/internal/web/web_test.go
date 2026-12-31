@@ -2,10 +2,12 @@ package web
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +65,32 @@ func TestPage(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("POST", "/api/state", nil))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: %d", w.Code)
+	}
+}
+
+func TestStateGzip(t *testing.T) {
+	newBase(t).add(state.Snapshot{Repo: "o/one"}, 1, true)
+	h := Handler(&Hub{}, Actions{})
+	get := func(accept string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/state", nil)
+		req.Header.Set("Accept-Encoding", accept)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	plain, zipped := get(""), get("gzip, deflate, br")
+	if e := plain.Header().Get("Content-Encoding"); e != "" || !strings.Contains(plain.Body.String(), `"o/one"`) {
+		t.Errorf("plain: encoding %q, body %s", e, plain.Body)
+	}
+	if e := zipped.Header().Get("Content-Encoding"); e != "gzip" {
+		t.Fatalf("zipped: encoding %q", e)
+	}
+	r, err := gzip.NewReader(zipped.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := io.ReadAll(r); err != nil || string(b) != plain.Body.String() {
+		t.Errorf("zipped: %v, body %s", err, b)
 	}
 }
 

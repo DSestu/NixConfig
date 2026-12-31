@@ -3,12 +3,15 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -39,11 +42,19 @@ func Handler(h *Hub, act Actions) http.Handler {
 		_, _ = w.Write(bytes.Replace(index, []byte("{{token}}"), []byte(act.Token), 1))
 	})
 	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, req *http.Request) { act.serve(w, req, h) })
-	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		h.Refresh()
 		all, _ := h.since(0)
-		_ = json.NewEncoder(w).Encode(all)
+		out := io.Writer(w)
+		// Several MB, which T3 on another computer polls over Tailscale.
+		if strings.Contains(req.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			zip, _ := gzip.NewWriterLevel(w, gzip.BestSpeed) // fails only on an unknown level
+			defer zip.Close()
+			out = zip
+		}
+		_ = json.NewEncoder(out).Encode(all)
 	})
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, req *http.Request) { stream(w, req, h) })
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
