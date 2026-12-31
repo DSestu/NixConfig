@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "T3 Code project colors",
   "version": "1.0.0",
-  "description": "Tints T3 Code by project (app.t3.codes and the local server on port 3773). Pick a color with the swatch next to the project name in the chat header; picks stay in this Chrome profile. Shows the integrator's pet on its project (read from 127.0.0.1:4780).",
+  "description": "Tints T3 Code by project (app.t3.codes and the local server on port 3773). Pick a color with the swatch next to the project name in the chat header; picks stay in this Chrome profile. Shows the integrator's pet on its project (read from port 4780 of this computer and of nixos-wsl over Tailscale).",
   "permissions": [
     "storage"
   ],
@@ -10,7 +10,8 @@
     "https://app.t3.codes/*",
     "http://localhost:3773/*",
     "http://127.0.0.1:3773/*",
-    "http://127.0.0.1:4780/*"
+    "http://127.0.0.1:4780/*",
+    "https://nixos-wsl.tail6c627.ts.net:4780/*"
   ],
   "background": {
     "service_worker": "background.js"
