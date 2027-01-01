@@ -15,9 +15,9 @@
   craft-anything = rec {
     owner = "storytold";
     repo = "craft-anything";
-    version = "0.7.0";
+    version = "0.8.0";
     url = "https://github.com/${owner}/${repo}/releases/download/v${version}/craft-anything-${version}-linux-x86_64.AppImage";
-    hash = "sha256-YnHLUmD5PA0cjop4u/YlI0fPc/WeInNMjhkF5IJlWGQ=";
+    hash = "sha256-ft8sTJUJ4sVKe9S3IdF4SjvJWkDJt/u7x5pHILPMs2I=";
   };
 
   # T3 Code nightly server bundle (modules/home/t3code.nix). Tracks the newest
