@@ -84,7 +84,8 @@
   # Node segfaults on NixOS/WSL — see flake.nix).
   t3 = pkgs.symlinkJoin {
     name = "t3code-connect";
-    paths = [(pkgs.t3code.override ({
+    paths = [
+      ((pkgs.t3code.override ({
           enableClaude = true;
           enableCursorCli = true;
           inherit (pkgs) claude-code cursor-cli;
@@ -92,7 +93,16 @@
         // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
           t3code-unwrapped = nightly;
           enableResourceMonitor = false; # the bundle ships its own
-        }))];
+        })).overrideAttrs (old:
+        pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
+          # The nightly bundle is server-only: turn nixpkgs' wrapping of the
+          # desktop launcher it lacks into a no-op.
+          buildCommand =
+            builtins.replaceStrings
+            [''wrapProgram "$out/bin/t3code-desktop"''] [":"]
+            old.buildCommand;
+        }))
+    ];
     nativeBuildInputs = [pkgs.makeBinaryWrapper];
     # Connect config: nixpkgs' source build (still used on aarch64) leaves it
     # empty, which hides `t3 connect` and never starts the relay tunnel. The
