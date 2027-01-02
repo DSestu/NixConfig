@@ -69,8 +69,8 @@
   # doesn't compile. This is the merge commit of the fix (NixOS/nixpkgs#607650);
   # drop the pin once the main nixpkgs input contains it.
   devenv = {
-    # 2.4.0
-    rev = "71f7d8940d87b4f5940ca1acaa635d464f3cba89";
-    hash = "sha256-pw5udmfCRSEYxMrZHfSG2fzbXxZJWvcjeAQLpXTEQiY=";
+    # 2.5.0
+    rev = "0a961f2ba865a8881a7689536f72d7a37a9b0c9b";
+    hash = "sha256:06qm95wfpcdspg6xybpgx1fx311cwwaygki4c3a7n1v8vna42lbh";
   };
 }
