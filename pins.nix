@@ -60,9 +60,9 @@
   # the nixpkgs flake PR. Restart t3code-serve after switching; the switch
   # doesn't, and the old server keeps running.
   t3code = {
-    # 0.1.8
-    rev = "d5cc6833999746cffdfe0598f7bc801a57b887a9";
-    hash = "sha256:08yyqnikwdgacdyxg29chdygmj3vn6l8zwpf0v470nnq3zpzz72s";
+    # 0.1.17
+    rev = "0a961f2ba865a8881a7689536f72d7a37a9b0c9b";
+    hash = "sha256:06qm95wfpcdspg6xybpgx1fx311cwwaygki4c3a7n1v8vna42lbh";
   };
 
   # devenv: nixos-unstable builds its Nix 2.35 fork against libgit2 2.x, which
