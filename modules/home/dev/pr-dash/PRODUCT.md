@@ -15,7 +15,7 @@ Working name `pr-dash`, final name undecided.
 ## Users
 
 One user: David, the repo owner, working in his `ws` tmux workspace
-(1/4 terminals | 3/4 PR pane over `diffnav --watch`). He triages and lands his
+(1/8 terminals | 7/8 PR pane). He triages and lands his
 own PRs and the bot bump PRs without opening a browser.
 
 ## Product Purpose
