@@ -418,8 +418,8 @@ KWinComponents.SceneEffect {
                 setDesks(w, ids);
         }
     }
-    // Every desktop = KWin's "all desktops" flag, not a list of all: kwin-carry holds and
-    // restores listed windows on each switch, and a racing restore left them behind.
+    // Every desktop = KWin's "all desktops" flag, not a list of all: KWin's desktop
+    // slide only keeps flagged windows still.
     function setDesks(w, ids) {
         const all = Array.from(KWinComponents.Workspace.desktops);
         if (!ids.length || all.every(d => ids.indexOf(d.id) !== -1)) w.onAllDesktops = true;
