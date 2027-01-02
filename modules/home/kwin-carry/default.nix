@@ -22,8 +22,7 @@
     "contents/ui/main.qml" = pkgs.writeText "main.qml" qml;
   };
 in {
-  # KWin script: windows on several desktops stay still during desktop switches,
-  # Meta+Shift+X toggles the focused window between all activities and this one,
+  # KWin script: Meta+Shift+X toggles the focused window between all activities and this one,
   # alwaysEverywhere windows are in every activity, Chrome PiP keeps its framerate.
   # KWin loads it from here.
   xdg.dataFile."kwin/scripts/${id}".source = package;
