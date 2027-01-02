@@ -126,8 +126,8 @@
     thedotmack = {
       owner = "thedotmack";
       repo = "claude-mem";
-      rev = "790093ff8449a213253d6579cb4063cf0d5ddfbf";
-      hash = "sha256-BUt4SVeZVPsV+OJtL2dcVTeqdwfddq0eL0D4C4AxQRo=";
+      rev = "e5e81e356bc9fba99fa844c8318ecba01bd3e79e";
+      hash = "sha256-+ryl3+YXLxEfhPMJopBgY7yjsE7qd9bLhA+ob8PzZDQ=";
       plugins = {
         claude-mem = {
           version = "18.4.0";
